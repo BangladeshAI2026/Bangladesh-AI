@@ -1,13 +1,122 @@
-function saveChatHistory() {
-  const chat = document.getElementById("chat");
-  localStorage.setItem("bangladeshAIHistory", chat.innerHTML);
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bangladesh AI</title>
+<script src="https://js.puter.com/v2/"></script>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#101827;color:white;
+ font-family:Arial,sans-serif;
+}
+header{
+ text-align:center;padding:18px;
+ background:#1e293b;
+}
+header h1{color:#22c55e;margin:0}
+header p{font-size:13px}
+#chat{
+ height:65vh;overflow-y:auto;padding:15px;
+}
+.message{
+ padding:12px;margin:10px 0;
+ border-radius:12px;white-space:pre-wrap;
+ line-height:1.6;overflow-wrap:anywhere;
+}
+.user{background:#2563eb;margin-left:20%}
+.ai{background:#273449;margin-right:10%}
+.controls{padding:12px}
+textarea{
+ width:100%;height:65px;padding:12px;
+ border-radius:10px;border:none;font-size:16px;
+}
+button{
+ background:#16a34a;color:white;border:0;
+ border-radius:8px;padding:12px;
+ width:100%;font-size:16px;margin-top:7px;
+}
+#clear{background:#64748b}
+</style>
+</head>
+<body>
+
+<header>
+<h1>🇧🇩 Bangladesh AI</h1>
+<p>আপনার বাংলা AI সহকারী</p>
+</header>
+
+<div id="chat">
+<div class="message ai">
+আসসালামু আলাইকুম! আমি কীভাবে আপনাকে সাহায্য করতে পারি?
+</div>
+</div>
+
+<div class="controls">
+<textarea id="question" placeholder="এখানে প্রশ্ন লিখুন..."></textarea>
+<button id="send" onclick="askAI()">পাঠান</button>
+<button id="clear" onclick="clearChat()">চ্যাট মুছুন</button>
+</div>
+
+<script>
+const chat=document.getElementById("chat");
+
+function saveChatHistory(){
+ localStorage.setItem("bangladeshAIHistory",chat.innerHTML);
 }
 
-function loadChatHistory() {
-  const saved = localStorage.getItem("bangladeshAIHistory");
-  if (saved) {
-    document.getElementById("chat").innerHTML = saved;
-  }
+function loadChatHistory(){
+ const saved=localStorage.getItem("bangladeshAIHistory");
+ if(saved) chat.innerHTML=saved;
 }
 
-window.addEventListener("load", loadChatHistory);
+function clearChat(){
+ if(confirm("সব পুরোনো চ্যাট মুছবেন?")){
+ localStorage.removeItem("bangladeshAIHistory");
+ chat.innerHTML='<div class="message ai">আসসালামু আলাইকুম! আমি কীভাবে আপনাকে সাহায্য করতে পারি?</div>';
+ saveChatHistory();
+ }
+}
+
+async function askAI(){
+ const input=document.getElementById("question");
+ const button=document.getElementById("send");
+ const question=input.value.trim();
+
+ if(!question)return;
+
+ const user=document.createElement("div");
+ user.className="message user";
+ user.textContent=question;
+ chat.appendChild(user);
+ input.value="";
+
+ const reply=document.createElement("div");
+ reply.className="message ai";
+ reply.textContent="উত্তর তৈরি হচ্ছে...";
+ chat.appendChild(reply);
+
+ saveChatHistory();
+ chat.scrollTop=chat.scrollHeight;
+ button.disabled=true;
+
+ try{
+  const response=await puter.ai.chat(
+   "সহজ বাংলায় উত্তর দাও: "+question
+  );
+  reply.textContent=response.message.content;
+ }catch(error){
+  reply.textContent="দুঃখিত, সমস্যা হয়েছে। আবার চেষ্টা করুন।";
+ }
+
+ saveChatHistory();
+ button.disabled=false;
+ chat.scrollTop=chat.scrollHeight;
+}
+
+window.addEventListener("load",loadChatHistory);
+</script>
+
+</body>
+</html>
