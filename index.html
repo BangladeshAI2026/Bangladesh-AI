@@ -2,7 +2,8 @@
 <html lang="bn">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1412">
 <title>Bangladesh AI</title>
 
 <script src="https://js.puter.com/v2/"></script>
@@ -10,85 +11,228 @@
 
 <style>
 *{box-sizing:border-box}
+
 body{
- margin:0;background:#101827;color:white;
+ margin:0;
+ background:#0b1412;
+ color:#f4fff9;
  font-family:Arial,sans-serif;
- height:100dvh;display:flex;flex-direction:column;
+ height:100dvh;
+ display:flex;
+ flex-direction:column;
 }
+
 header{
- padding:15px;text-align:center;
- background:#1e293b;
+ background:#12221e;
+ border-bottom:1px solid #214438;
+ padding:14px;
+ text-align:center;
 }
-header h1{margin:0;color:#22c55e;font-size:23px}
-header p{font-size:12px;margin:5px 0 0}
+
+header h1{
+ color:#22c55e;
+ font-size:24px;
+ margin:0;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+}
+
+header p{
+ color:#b7d9c8;
+ font-size:12px;
+ margin:7px 0 0;
+}
+
+.brand-icon{
+ display:inline-flex;
+ width:40px;
+ height:40px;
+ align-items:center;
+ justify-content:center;
+ background:#006a4e;
+ color:white;
+ border:2px solid #ef233c;
+ border-radius:50%;
+ font-size:26px;
+ font-weight:bold;
+ margin-right:8px;
+}
+
+.quick-tools{
+ display:flex;
+ justify-content:center;
+ flex-wrap:wrap;
+ gap:8px;
+ margin-top:12px;
+}
+
+.quick-tools button{
+ background:#203a31;
+ color:white;
+ border:1px solid #39785e;
+ border-radius:20px;
+ padding:8px 12px;
+ font-size:13px;
+ cursor:pointer;
+}
+
 #chat{
- flex:1;overflow-y:auto;padding:15px;
+ flex:1;
+ overflow-y:auto;
+ padding:15px;
+ background:#0b1412;
 }
+
 .message{
- padding:12px;margin:10px 0;border-radius:15px;
- white-space:pre-wrap;line-height:1.6;
+ padding:14px;
+ margin:10px 0;
+ border:1px solid #29483e;
+ border-radius:18px;
+ white-space:pre-wrap;
+ line-height:1.6;
  overflow-wrap:anywhere;
 }
-.user{background:#2563eb;margin-left:18%}
-.ai{background:#273449;margin-right:8%}
-.message img{
- max-width:100%;border-radius:10px;
- margin-top:10px;
+
+.user{
+ background:#07583f;
+ margin-left:15%;
 }
+
+.ai{
+ background:#182923;
+ margin-right:8%;
+}
+
+.message img{
+ max-width:100%;
+ border-radius:12px;
+ margin-top:10px;
+ display:block;
+}
+
 .controls{
- padding:10px;background:#1e293b;
+ padding:10px;
+ padding-bottom:max(10px,env(safe-area-inset-bottom));
+ background:#12221e;
+ border-top:1px solid #214438;
  position:relative;
 }
+
 .composer{
- display:flex;align-items:flex-end;gap:7px;
- background:#273449;border-radius:24px;
+ display:flex;
+ align-items:flex-end;
+ gap:7px;
+ background:#21342e;
+ border:1px solid #398768;
+ border-radius:28px;
  padding:8px;
 }
+
 textarea{
- flex:1;min-width:0;background:transparent;
- color:white;border:none;outline:none;
- resize:none;font-size:16px;
- height:42px;padding:10px 4px;
+ flex:1;
+ min-width:0;
+ background:transparent;
+ color:white;
+ border:none;
+ outline:none;
+ resize:none;
+ font-size:16px;
+ height:42px;
+ padding:10px 4px;
  font-family:inherit;
 }
-textarea::placeholder{color:#a0aec0}
-.round{
- width:42px;height:42px;border-radius:50%;
- border:none;font-size:22px;cursor:pointer;
- display:flex;align-items:center;justify-content:center;
- flex-shrink:0;color:white;background:#475569;
+
+textarea::placeholder{
+ color:#a8bdb4;
 }
-#send{background:#16a34a}
-#voice{background:#2563eb}
-button:disabled{opacity:.5}
+
+.round{
+ width:42px;
+ height:42px;
+ border-radius:50%;
+ border:none;
+ font-size:22px;
+ cursor:pointer;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ flex-shrink:0;
+ color:white;
+ background:#315044;
+ transition:.2s;
+}
+
+.round:active{
+ transform:scale(.9);
+}
+
+#send{
+ background:#16a34a;
+ font-weight:bold;
+}
+
+#voice{
+ background:#18734e;
+}
+
+button:disabled{
+ opacity:.5;
+}
+
 #menu{
- display:none;position:absolute;
- bottom:75px;left:12px;
- width:220px;background:#334155;
- border-radius:15px;padding:7px;
+ display:none;
+ position:absolute;
+ bottom:75px;
+ left:12px;
+ width:230px;
+ background:#1b3029;
+ border:1px solid #398768;
+ border-radius:18px;
+ padding:7px;
  box-shadow:0 4px 15px #0008;
  z-index:10;
 }
+
 #menu button{
- width:100%;text-align:left;
- background:transparent;color:white;
- border:none;padding:12px;
- font-size:15px;border-radius:8px;
+ width:100%;
+ text-align:left;
+ background:transparent;
+ color:white;
+ border:none;
+ padding:12px;
+ font-size:15px;
+ border-radius:8px;
+ cursor:pointer;
 }
-#menu button:active{background:#475569}
-input[type=file]{display:none}
+
+#menu button:active{
+ background:#285643;
+}
+
+input[type=file]{
+ display:none;
+}
+
 #preview{
- display:none;max-height:110px;
- max-width:150px;border-radius:8px;
+ display:none;
+ max-height:110px;
+ max-width:150px;
+ border-radius:8px;
  margin:5px 0;
 }
+
 #fileInfo{
- font-size:12px;color:#a5f3fc;
+ font-size:12px;
+ color:#7ee2bb;
  padding:3px 8px;
 }
+
 #status{
- font-size:12px;text-align:center;
- color:#facc15;padding:5px;
+ font-size:12px;
+ text-align:center;
+ color:#9edab8;
+ padding:5px;
 }
 </style>
 </head>
@@ -96,13 +240,36 @@ input[type=file]{display:none}
 <body>
 
 <header>
-<h1>🇧🇩 Bangladesh AI</h1>
-<p>আপনার বাংলা AI সহকারী</p>
+<h1>
+<span class="brand-icon">B</span>
+Bangladesh AI
+</h1>
+
+<p>স্মার্ট বাংলাদেশের জন্য স্মার্ট AI</p>
+
+<div class="quick-tools">
+<button onclick="setMode('generate')">
+🎨 ছবি তৈরি
+</button>
+
+<button onclick="openImage()">
+📷 ছবি নির্বাচন
+</button>
+
+<button onclick="openPDF()">
+📄 PDF
+</button>
+
+<button onclick="setMode('coding')">
+💻 কোডিং
+</button>
+</div>
 </header>
 
 <div id="chat">
 <div class="message ai">
-আসসালামু আলাইকুম! আমি Bangladesh AI।
+আসসালামু আলাইকুম!
+আমি Bangladesh AI।
 আপনাকে কীভাবে সাহায্য করতে পারি?
 </div>
 </div>
@@ -110,35 +277,64 @@ input[type=file]{display:none}
 <div class="controls">
 
 <div id="menu">
-<button onclick="openImage()">📷 ছবি নির্বাচন</button>
-<button onclick="openPDF()">📄 PDF নির্বাচন</button>
-<button onclick="setMode('generate')">🎨 ছবি তৈরি</button>
-<button onclick="setMode('translate')">🌐 অনুবাদ</button>
-<button onclick="setMode('coding')">💻 কোডিং</button>
-<button onclick="speakLastAnswer()">🔊 উত্তর শুনুন</button>
-<button onclick="clearChat()">🗑️ চ্যাট মুছুন</button>
+<button onclick="openImage()">
+📷 ছবি নির্বাচন
+</button>
+
+<button onclick="openPDF()">
+📄 PDF নির্বাচন
+</button>
+
+<button onclick="setMode('generate')">
+🎨 ছবি তৈরি
+</button>
+
+<button onclick="setMode('translate')">
+🌐 অনুবাদ
+</button>
+
+<button onclick="setMode('coding')">
+💻 কোডিং
+</button>
+
+<button onclick="speakLastAnswer()">
+🔊 উত্তর শুনুন
+</button>
+
+<button onclick="clearChat()">
+🗑️ চ্যাট মুছুন
+</button>
 </div>
 
-<input type="file" id="imageInput" accept="image/*">
-<input type="file" id="pdfInput" accept="application/pdf">
+<input type="file"
+ id="imageInput" accept="image/*">
+
+<input type="file"
+ id="pdfInput" accept="application/pdf">
 
 <img id="preview" alt="ছবি">
+
 <div id="fileInfo"></div>
-<div id="status">Bangladesh AI প্রস্তুত</div>
 
-<div class="composer">
-<button class="round" onclick="toggleMenu()">＋</button>
-
-<textarea id="question"
-placeholder="যেকোনো প্রশ্ন লিখুন..."></textarea>
-
-<button class="round" id="voice"
-onclick="startVoice()">🎤</button>
-
-<button class="round" id="send"
-onclick="askAI()">↑</button>
+<div id="status">
+Bangladesh AI প্রস্তুত
 </div>
 
+<div class="composer">
+
+<button class="round"
+ onclick="toggleMenu()">＋</button>
+
+<textarea id="question"
+ placeholder="যেকোনো প্রশ্ন লিখুন..."></textarea>
+
+<button class="round" id="voice"
+ onclick="startVoice()">🎤</button>
+
+<button class="round" id="send"
+ onclick="askAI()">↑</button>
+
+</div>
 </div>
 
 <script>
@@ -164,7 +360,8 @@ function setStatus(text){
 
 function toggleMenu(){
  menu.style.display=
- menu.style.display==="block"?"none":"block";
+ menu.style.display==="block"
+ ?"none":"block";
 }
 
 function closeMenu(){
@@ -186,13 +383,18 @@ function setMode(value){
  closeMenu();
 
  if(mode==="generate"){
-  questionBox.placeholder="কী ছবি তৈরি করতে চান?";
+  questionBox.placeholder=
+  "কী ছবি তৈরি করতে চান?";
   setStatus("ছবি তৈরির মোড");
+
  }else if(mode==="translate"){
-  questionBox.placeholder="অনুবাদের লেখা লিখুন...";
+  questionBox.placeholder=
+  "অনুবাদের লেখা লিখুন...";
   setStatus("অনুবাদ মোড");
+
  }else if(mode==="coding"){
-  questionBox.placeholder="কী কোড তৈরি করতে চান?";
+  questionBox.placeholder=
+  "কী কোড তৈরি করতে চান?";
   setStatus("কোডিং মোড");
  }
 
@@ -201,10 +403,13 @@ function setMode(value){
 
 function addMessage(text,type){
  const div=document.createElement("div");
+
  div.className="message "+type;
  div.textContent=text;
+
  chat.appendChild(div);
  chat.scrollTop=chat.scrollHeight;
+
  return div;
 }
 
@@ -223,13 +428,19 @@ function loadChatHistory(){
  const saved=localStorage.getItem(
   "bangladeshAIHistory"
  );
- if(saved)chat.innerHTML=saved;
+
+ if(saved){
+  chat.innerHTML=saved;
+ }
+
+ chat.scrollTop=chat.scrollHeight;
 }
 
 function clearChat(){
  closeMenu();
 
  if(confirm("সব চ্যাট মুছবেন?")){
+
   localStorage.removeItem(
    "bangladeshAIHistory"
   );
@@ -247,24 +458,32 @@ function isIdentityQuestion(text){
 }
 
 // ছবি নির্বাচন
+
 imageInput.addEventListener("change",function(){
+
  selectedImage=this.files[0] || null;
 
  if(selectedImage){
+
   preview.src=URL.createObjectURL(
    selectedImage
   );
+
   preview.style.display="block";
+
   fileInfo.textContent=
-   "ছবি: "+selectedImage.name;
+  "ছবি: "+selectedImage.name;
+
   setStatus("ছবি নির্বাচন হয়েছে");
  }
 });
 
 // PDF নির্বাচন
+
 pdfInput.addEventListener("change",async function(){
 
  const file=this.files[0];
+
  pdfText="";
 
  if(!file)return;
@@ -275,6 +494,7 @@ pdfInput.addEventListener("change",async function(){
  }
 
  try{
+
   setStatus("PDF পড়া হচ্ছে...");
 
   pdfjsLib.GlobalWorkerOptions.workerSrc=
@@ -289,8 +509,11 @@ pdfInput.addEventListener("change",async function(){
   let fullText="";
 
   for(let i=1;i<=pdf.numPages;i++){
+
    const page=await pdf.getPage(i);
-   const content=await page.getTextContent();
+
+   const content=
+   await page.getTextContent();
 
    fullText+=content.items.map(
     item=>item.str
@@ -300,16 +523,19 @@ pdfInput.addEventListener("change",async function(){
   pdfText=fullText;
 
   if(pdfText.trim()){
+
    fileInfo.textContent=
-   "PDF: "+file.name+" ("+
-   pdf.numPages+" পৃষ্ঠা)";
+   "PDF: "+file.name+
+   " ("+pdf.numPages+" পৃষ্ঠা)";
 
    setStatus("PDF পড়া শেষ। প্রশ্ন করুন।");
+
   }else{
    setStatus("PDF-এ লেখা পাওয়া যায়নি");
   }
 
  }catch(error){
+
   setStatus("PDF পড়তে সমস্যা হয়েছে");
   console.error(error);
  }
@@ -320,9 +546,12 @@ function getAnswerText(response){
  let content=response?.message?.content ??
  response?.content ?? response;
 
- if(typeof content==="string")return content;
+ if(typeof content==="string"){
+  return content;
+ }
 
  if(Array.isArray(content)){
+
   return content.map(
    item=>item.text || ""
   ).join("\n");
@@ -332,19 +561,25 @@ function getAnswerText(response){
 }
 
 function resetFiles(){
+
  selectedImage=null;
  pdfText="";
+
  imageInput.value="";
  pdfInput.value="";
+
  preview.style.display="none";
  fileInfo.textContent="";
 }
 
 async function askAI(){
 
- const question=questionBox.value.trim();
+ const question=
+ questionBox.value.trim();
 
- if(!question && !selectedImage && !pdfText){
+ if(!question &&
+ !selectedImage && !pdfText){
+
   setStatus("প্রশ্ন লিখুন");
   return;
  }
@@ -361,6 +596,7 @@ async function askAI(){
  questionBox.value="";
 
  // ছবি তৈরি
+
  if(mode==="generate"){
 
   const reply=addMessage(
@@ -368,6 +604,7 @@ async function askAI(){
   );
 
   try{
+
    setStatus("ছবি তৈরি হচ্ছে...");
 
    const image=await puter.ai.txt2img(
@@ -375,26 +612,38 @@ async function askAI(){
    );
 
    reply.textContent="তৈরি করা ছবি:";
+
    reply.appendChild(image);
 
-   lastAnswer="আপনার অনুরোধ অনুযায়ী ছবি তৈরি করা হয়েছে।";
+   lastAnswer=
+   "আপনার অনুরোধ অনুযায়ী ছবি তৈরি করা হয়েছে।";
+
    setStatus("ছবি তৈরি হয়েছে");
 
   }catch(error){
+
    reply.textContent=
    "ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।";
+
    setStatus("ছবি তৈরিতে সমস্যা");
+
    console.error(error);
   }
 
   mode="normal";
-  questionBox.placeholder="যেকোনো প্রশ্ন লিখুন...";
+
+  questionBox.placeholder=
+  "যেকোনো প্রশ্ন লিখুন...";
+
   sendButton.disabled=false;
+
   saveChatHistory();
+
   return;
  }
 
- // পরিচয়
+ // AI পরিচয়
+
  if(!selectedImage && !pdfText &&
  isIdentityQuestion(question)){
 
@@ -402,9 +651,13 @@ async function askAI(){
   "আমি Bangladesh AI, আপনার বাংলা AI সহকারী।";
 
   addMessage(lastAnswer,"ai");
+
   setStatus("উত্তর তৈরি হয়েছে");
+
   sendButton.disabled=false;
+
   saveChatHistory();
+
   return;
  }
 
@@ -422,9 +675,11 @@ async function askAI(){
   instruction+=" পরিষ্কার ও কার্যকর কোড দাও।";
  }
 
- let prompt=question || "ফাইলটি বিশ্লেষণ করো";
+ let prompt=
+ question || "ফাইলটি বিশ্লেষণ করো";
 
  if(pdfText){
+
   prompt+="\nPDF-এর লেখা:\n"+
   pdfText.slice(0,40000);
  }
@@ -443,40 +698,53 @@ async function askAI(){
   let response;
 
   if(selectedImage){
+
    response=await puter.ai.chat(
     finalPrompt,
     selectedImage,
     false,
     {}
    );
+
   }else{
+
    response=await puter.ai.chat(
     finalPrompt
    );
   }
 
   lastAnswer=getAnswerText(response);
+
   reply.textContent=lastAnswer;
+
   setStatus("উত্তর তৈরি হয়েছে");
 
  }catch(error){
+
   reply.textContent=
   "দুঃখিত, আবার চেষ্টা করুন।";
+
   setStatus("AI সংযোগে সমস্যা");
+
   console.error(error);
  }
 
  mode="normal";
- questionBox.placeholder="যেকোনো প্রশ্ন লিখুন...";
+
+ questionBox.placeholder=
+ "যেকোনো প্রশ্ন লিখুন...";
 
  resetFiles();
+
  saveChatHistory();
 
  sendButton.disabled=false;
+
  chat.scrollTop=chat.scrollHeight;
 }
 
 // মাইক্রোফোন
+
 function startVoice(){
 
  const SpeechRecognition=
@@ -484,18 +752,21 @@ function startVoice(){
  window.webkitSpeechRecognition;
 
  if(!window.isSecureContext){
+
   setStatus("HTTPS সংযোগ প্রয়োজন");
   return;
  }
 
  if(!SpeechRecognition){
+
   setStatus("Chrome আপডেট করুন");
   return;
  }
 
  try{
 
-  const recognition=new SpeechRecognition();
+  const recognition=
+  new SpeechRecognition();
 
   recognition.lang="bn-BD";
   recognition.continuous=false;
@@ -504,24 +775,41 @@ function startVoice(){
   setStatus("মাইক্রোফোন চালু হচ্ছে...");
 
   recognition.onstart=()=>{
+
    setStatus("এখন বাংলায় কথা বলুন...");
   };
 
   recognition.onresult=(event)=>{
+
    questionBox.value=
    event.results[0][0].transcript;
-   setStatus("কথা লেখা হয়েছে। পাঠান চাপুন।");
+
+   setStatus(
+    "কথা লেখা হয়েছে। পাঠান চাপুন।"
+   );
   };
 
   recognition.onerror=(event)=>{
 
    const errors={
-    "not-allowed":"মাইক্রোফোন অনুমতি দিন",
-    "service-not-allowed":"ভয়েস সার্ভিস অনুমোদিত নয়",
-    "no-speech":"কোনো কথা শোনা যায়নি",
-    "audio-capture":"মাইক্রোফোন পাওয়া যায়নি",
-    "network":"নেটওয়ার্ক সমস্যা",
-    "aborted":"ভয়েস বন্ধ হয়েছে"
+
+    "not-allowed":
+    "মাইক্রোফোন অনুমতি দিন",
+
+    "service-not-allowed":
+    "ভয়েস সার্ভিস অনুমোদিত নয়",
+
+    "no-speech":
+    "কোনো কথা শোনা যায়নি",
+
+    "audio-capture":
+    "মাইক্রোফোন পাওয়া যায়নি",
+
+    "network":
+    "নেটওয়ার্ক সমস্যা",
+
+    "aborted":
+    "ভয়েস বন্ধ হয়েছে"
    };
 
    setStatus(
@@ -532,29 +820,36 @@ function startVoice(){
   recognition.start();
 
  }catch(error){
+
   setStatus("মাইক্রোফোন চালু হয়নি");
  }
 }
 
 // AI-এর উত্তর শোনা
+
 function speakLastAnswer(){
 
  closeMenu();
 
  if(!lastAnswer){
-  const messages=document.querySelectorAll(
+
+  const messages=
+  document.querySelectorAll(
    ".message.ai"
   );
 
   if(messages.length){
+
    lastAnswer=
-   messages[messages.length-1].textContent;
+   messages[messages.length-1]
+   .textContent;
   }
  }
 
  if(!lastAnswer)return;
 
  if(!("speechSynthesis" in window)){
+
   setStatus("ভয়েস আউটপুট নেই");
   return;
  }
@@ -575,10 +870,13 @@ function speakLastAnswer(){
 }
 
 window.addEventListener("load",()=>{
+
  loadChatHistory();
+
  setStatus("Bangladesh AI প্রস্তুত");
 });
 
 </script>
+
 </body>
 </html>
