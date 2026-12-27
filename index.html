@@ -4,21 +4,24 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bangladesh AI</title>
+
+<script src="https://js.puter.com/v2/"></script>
+
 <style>
-body{
+body {
 background:#111827;
 color:white;
 font-family:Arial;
 text-align:center;
 padding:20px;
 }
-h1{color:#22c55e;}
-textarea{
+h1 { color:#22c55e; }
+textarea {
 width:90%;
 height:100px;
 padding:10px;
 }
-button{
+button {
 background:#16a34a;
 color:white;
 padding:15px 35px;
@@ -26,14 +29,56 @@ border:0;
 border-radius:8px;
 margin:10px;
 }
+#status {
+white-space:pre-wrap;
+text-align:left;
+padding:15px;
+}
 </style>
 </head>
+
 <body>
 <h1>🇧🇩 Bangladesh AI</h1>
 <p>আপনার বাংলা AI সহকারী</p>
-<textarea placeholder="আপনার প্রশ্ন লিখুন..."></textarea>
+
+<textarea id="question"
+placeholder="আপনার প্রশ্ন লিখুন..."></textarea>
 <br>
-<button onclick="document.getElementById('status').textContent='AI সংযোগ এখনো চালু হয়নি।'">পাঠান</button>
+<button id="send" onclick="askAI()">পাঠান</button>
 <p id="status"></p>
+
+<script>
+async function askAI() {
+const question =
+document.getElementById("question").value;
+const status =
+document.getElementById("status");
+const button =
+document.getElementById("send");
+
+if (!question.trim()) {
+status.textContent = "প্রথমে প্রশ্ন লিখুন।";
+return;
+}
+
+status.textContent = "AI উত্তর তৈরি করছে...";
+button.disabled = true;
+
+try {
+const response = await puter.ai.chat(
+"সহজ বাংলায় উত্তর দাও: " + question
+);
+
+status.textContent = response.message.content;
+
+} catch (error) {
+status.textContent =
+"AI সংযোগে সমস্যা হয়েছে। আবার চেষ্টা করুন।";
+console.error(error);
+} finally {
+button.disabled = false;
+}
+}
+</script>
 </body>
 </html>
