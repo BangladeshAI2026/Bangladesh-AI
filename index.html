@@ -13,53 +13,83 @@
 body{
  margin:0;background:#101827;color:white;
  font-family:Arial,sans-serif;
+ height:100dvh;display:flex;flex-direction:column;
 }
 header{
- text-align:center;padding:18px;background:#1e293b;
+ padding:15px;text-align:center;
+ background:#1e293b;
 }
-header h1{color:#22c55e;margin:0}
-header p{font-size:13px;margin-bottom:0}
+header h1{margin:0;color:#22c55e;font-size:23px}
+header p{font-size:12px;margin:5px 0 0}
 #chat{
- height:48vh;overflow-y:auto;padding:15px;
+ flex:1;overflow-y:auto;padding:15px;
 }
 .message{
- padding:12px;margin:10px 0;border-radius:12px;
+ padding:12px;margin:10px 0;border-radius:15px;
  white-space:pre-wrap;line-height:1.6;
  overflow-wrap:anywhere;
 }
-.user{background:#2563eb;margin-left:15%}
+.user{background:#2563eb;margin-left:18%}
 .ai{background:#273449;margin-right:8%}
-.controls{padding:12px}
-textarea,select{
- width:100%;padding:12px;border-radius:10px;
- border:none;font-size:16px;margin-bottom:8px;
+.message img{
+ max-width:100%;border-radius:10px;
+ margin-top:10px;
 }
-textarea{height:75px}
-button{
- background:#16a34a;color:white;border:0;
- border-radius:8px;padding:12px;width:100%;
- font-size:15px;margin-top:7px;
+.controls{
+ padding:10px;background:#1e293b;
+ position:relative;
 }
-button:disabled{opacity:.5}
+.composer{
+ display:flex;align-items:flex-end;gap:7px;
+ background:#273449;border-radius:24px;
+ padding:8px;
+}
+textarea{
+ flex:1;min-width:0;background:transparent;
+ color:white;border:none;outline:none;
+ resize:none;font-size:16px;
+ height:42px;padding:10px 4px;
+ font-family:inherit;
+}
+textarea::placeholder{color:#a0aec0}
+.round{
+ width:42px;height:42px;border-radius:50%;
+ border:none;font-size:22px;cursor:pointer;
+ display:flex;align-items:center;justify-content:center;
+ flex-shrink:0;color:white;background:#475569;
+}
+#send{background:#16a34a}
 #voice{background:#2563eb}
-#speak{background:#7c3aed}
-#clear{background:#64748b}
-#status{
- font-size:14px;text-align:center;
- color:#facc15;padding:8px;
+button:disabled{opacity:.5}
+#menu{
+ display:none;position:absolute;
+ bottom:75px;left:12px;
+ width:220px;background:#334155;
+ border-radius:15px;padding:7px;
+ box-shadow:0 4px 15px #0008;
+ z-index:10;
 }
-.file-label{
- display:block;background:#334155;padding:12px;
- border-radius:8px;text-align:center;
- margin:7px 0;cursor:pointer;
+#menu button{
+ width:100%;text-align:left;
+ background:transparent;color:white;
+ border:none;padding:12px;
+ font-size:15px;border-radius:8px;
 }
+#menu button:active{background:#475569}
 input[type=file]{display:none}
-#fileInfo{font-size:13px;color:#a5f3fc;padding:5px}
 #preview{
- max-width:100%;max-height:160px;
- display:none;margin:8px auto;border-radius:8px;
+ display:none;max-height:110px;
+ max-width:150px;border-radius:8px;
+ margin:5px 0;
 }
-.small{font-size:12px;color:#94a3b8;text-align:center}
+#fileInfo{
+ font-size:12px;color:#a5f3fc;
+ padding:3px 8px;
+}
+#status{
+ font-size:12px;text-align:center;
+ color:#facc15;padding:5px;
+}
 </style>
 </head>
 
@@ -79,46 +109,45 @@ input[type=file]{display:none}
 
 <div class="controls">
 
-<select id="mode">
-<option value="normal">সাধারণ AI চ্যাট</option>
-<option value="translate">অনুবাদ</option>
-<option value="coding">কোডিং সহকারী</option>
-</select>
+<div id="menu">
+<button onclick="openImage()">📷 ছবি নির্বাচন</button>
+<button onclick="openPDF()">📄 PDF নির্বাচন</button>
+<button onclick="setMode('generate')">🎨 ছবি তৈরি</button>
+<button onclick="setMode('translate')">🌐 অনুবাদ</button>
+<button onclick="setMode('coding')">💻 কোডিং</button>
+<button onclick="speakLastAnswer()">🔊 উত্তর শুনুন</button>
+<button onclick="clearChat()">🗑️ চ্যাট মুছুন</button>
+</div>
 
-<label class="file-label" for="imageInput">
-📷 ছবি নির্বাচন করুন
-</label>
 <input type="file" id="imageInput" accept="image/*">
-
-<img id="preview" alt="ছবির প্রিভিউ">
-
-<label class="file-label" for="pdfInput">
-📄 PDF নির্বাচন করুন
-</label>
 <input type="file" id="pdfInput" accept="application/pdf">
 
-<div id="fileInfo">কোনো ফাইল নির্বাচন করা হয়নি</div>
+<img id="preview" alt="ছবি">
+<div id="fileInfo"></div>
+<div id="status">Bangladesh AI প্রস্তুত</div>
 
-<textarea id="question" placeholder="এখানে প্রশ্ন লিখুন..."></textarea>
+<div class="composer">
+<button class="round" onclick="toggleMenu()">＋</button>
 
-<div id="status">AI প্রস্তুত</div>
+<textarea id="question"
+placeholder="যেকোনো প্রশ্ন লিখুন..."></textarea>
 
-<button id="send" onclick="askAI()">পাঠান</button>
-<button id="voice" onclick="startVoice()">🎤 কথা বলে প্রশ্ন করুন</button>
-<button id="speak" onclick="speakLastAnswer()">🔊 AI-এর উত্তর শুনুন</button>
-<button id="clear" onclick="clearChat()">চ্যাট মুছুন</button>
+<button class="round" id="voice"
+onclick="startVoice()">🎤</button>
 
-<p class="small">
-Bangladesh AI Demo Version
-</p>
+<button class="round" id="send"
+onclick="askAI()">↑</button>
+</div>
 
 </div>
 
 <script>
+
 const chat=document.getElementById("chat");
-const statusText=document.getElementById("status");
 const questionBox=document.getElementById("question");
+const statusText=document.getElementById("status");
 const sendButton=document.getElementById("send");
+const menu=document.getElementById("menu");
 const imageInput=document.getElementById("imageInput");
 const pdfInput=document.getElementById("pdfInput");
 const preview=document.getElementById("preview");
@@ -126,12 +155,50 @@ const fileInfo=document.getElementById("fileInfo");
 
 let selectedImage=null;
 let pdfText="";
+let mode="normal";
+let lastAnswer="";
 
 function setStatus(text){
  statusText.textContent=text;
 }
 
-// নিরাপদভাবে চ্যাট দেখানো
+function toggleMenu(){
+ menu.style.display=
+ menu.style.display==="block"?"none":"block";
+}
+
+function closeMenu(){
+ menu.style.display="none";
+}
+
+function openImage(){
+ closeMenu();
+ imageInput.click();
+}
+
+function openPDF(){
+ closeMenu();
+ pdfInput.click();
+}
+
+function setMode(value){
+ mode=value;
+ closeMenu();
+
+ if(mode==="generate"){
+  questionBox.placeholder="কী ছবি তৈরি করতে চান?";
+  setStatus("ছবি তৈরির মোড");
+ }else if(mode==="translate"){
+  questionBox.placeholder="অনুবাদের লেখা লিখুন...";
+  setStatus("অনুবাদ মোড");
+ }else if(mode==="coding"){
+  questionBox.placeholder="কী কোড তৈরি করতে চান?";
+  setStatus("কোডিং মোড");
+ }
+
+ questionBox.focus();
+}
+
 function addMessage(text,type){
  const div=document.createElement("div");
  div.className="message "+type;
@@ -141,33 +208,42 @@ function addMessage(text,type){
  return div;
 }
 
-// চ্যাট হিস্ট্রি
 function saveChatHistory(){
- localStorage.setItem(
-  "bangladeshAIHistory",
-  chat.innerHTML
- );
+ try{
+  localStorage.setItem(
+   "bangladeshAIHistory",
+   chat.innerHTML
+  );
+ }catch(error){
+  setStatus("চ্যাট সংরক্ষণে জায়গা নেই");
+ }
 }
 
 function loadChatHistory(){
- const saved=localStorage.getItem("bangladeshAIHistory");
- if(saved){
-  chat.innerHTML=saved;
- }
+ const saved=localStorage.getItem(
+  "bangladeshAIHistory"
+ );
+ if(saved)chat.innerHTML=saved;
 }
 
 function clearChat(){
- if(confirm("সব পুরোনো চ্যাট মুছবেন?")){
-  localStorage.removeItem("bangladeshAIHistory");
+ closeMenu();
+
+ if(confirm("সব চ্যাট মুছবেন?")){
+  localStorage.removeItem(
+   "bangladeshAIHistory"
+  );
+
   chat.innerHTML=
-   '<div class="message ai">আসসালামু আলাইকুম! আমি Bangladesh AI। আপনাকে কীভাবে সাহায্য করতে পারি?</div>';
-  setStatus("AI প্রস্তুত");
+  '<div class="message ai">আমি Bangladesh AI। আপনাকে কীভাবে সাহায্য করতে পারি?</div>';
+
+  lastAnswer="";
+  setStatus("চ্যাট মুছে গেছে");
  }
 }
 
-// নিজের পরিচয়
 function isIdentityQuestion(text){
- return /তোমার নাম|তোমাকে কি বলে|তুমি কে|তোমার পরিচয়|your name|who are you|what are you/i.test(text);
+ return /তোমার নাম|তোমাকে কি বলে|তুমি কে|তোমার পরিচয়|your name|who are you/i.test(text);
 }
 
 // ছবি নির্বাচন
@@ -175,34 +251,26 @@ imageInput.addEventListener("change",function(){
  selectedImage=this.files[0] || null;
 
  if(selectedImage){
-  if(!selectedImage.type.startsWith("image/")){
-   setStatus("সঠিক ছবি নির্বাচন করুন");
-   selectedImage=null;
-   return;
-  }
-
-  preview.src=URL.createObjectURL(selectedImage);
+  preview.src=URL.createObjectURL(
+   selectedImage
+  );
   preview.style.display="block";
-  fileInfo.textContent="ছবি: "+selectedImage.name;
- }else{
-  preview.style.display="none";
+  fileInfo.textContent=
+   "ছবি: "+selectedImage.name;
+  setStatus("ছবি নির্বাচন হয়েছে");
  }
 });
 
-// PDF থেকে লেখা পড়া
+// PDF নির্বাচন
 pdfInput.addEventListener("change",async function(){
+
  const file=this.files[0];
  pdfText="";
 
  if(!file)return;
 
- if(file.type!=="application/pdf"){
-  setStatus("শুধু PDF ফাইল নির্বাচন করুন");
-  return;
- }
-
  if(file.size>15*1024*1024){
-  setStatus("PDF ফাইল ১৫ MB-এর কম হতে হবে");
+  setStatus("PDF ১৫ MB-এর কম হতে হবে");
   return;
  }
 
@@ -213,7 +281,10 @@ pdfInput.addEventListener("change",async function(){
   "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 
   const data=await file.arrayBuffer();
-  const pdf=await pdfjsLib.getDocument({data}).promise;
+
+  const pdf=await pdfjsLib.getDocument({
+   data
+  }).promise;
 
   let fullText="";
 
@@ -221,38 +292,52 @@ pdfInput.addEventListener("change",async function(){
    const page=await pdf.getPage(i);
    const content=await page.getTextContent();
 
-   fullText+=content.items.map(item=>item.str).join(" ")+"\n";
+   fullText+=content.items.map(
+    item=>item.str
+   ).join(" ")+"\n";
   }
 
   pdfText=fullText;
 
-  if(!pdfText.trim()){
-   setStatus("PDF-এ পড়ার মতো লেখা পাওয়া যায়নি");
+  if(pdfText.trim()){
+   fileInfo.textContent=
+   "PDF: "+file.name+" ("+
+   pdf.numPages+" পৃষ্ঠা)";
+
+   setStatus("PDF পড়া শেষ। প্রশ্ন করুন।");
   }else{
-   fileInfo.textContent="PDF: "+file.name+
-   " ("+pdf.numPages+" পৃষ্ঠা)";
-   setStatus("PDF পড়া শেষ। এখন প্রশ্ন করুন।");
+   setStatus("PDF-এ লেখা পাওয়া যায়নি");
   }
 
  }catch(error){
-  console.error(error);
   setStatus("PDF পড়তে সমস্যা হয়েছে");
+  console.error(error);
  }
 });
 
-// AI উত্তর
 function getAnswerText(response){
+
  let content=response?.message?.content ??
-             response?.content ??
-             response;
+ response?.content ?? response;
 
  if(typeof content==="string")return content;
 
  if(Array.isArray(content)){
-  return content.map(item=>item.text || "").join("\n");
+  return content.map(
+   item=>item.text || ""
+  ).join("\n");
  }
 
  return String(content);
+}
+
+function resetFiles(){
+ selectedImage=null;
+ pdfText="";
+ imageInput.value="";
+ pdfInput.value="";
+ preview.style.display="none";
+ fileInfo.textContent="";
 }
 
 async function askAI(){
@@ -260,63 +345,98 @@ async function askAI(){
  const question=questionBox.value.trim();
 
  if(!question && !selectedImage && !pdfText){
-  setStatus("প্রশ্ন লিখুন অথবা ছবি/PDF দিন");
+  setStatus("প্রশ্ন লিখুন");
   return;
  }
 
  sendButton.disabled=true;
- setStatus("Bangladesh AI উত্তর তৈরি করছে...");
-
- let prompt=question || "এই ফাইলটি বিশ্লেষণ করুন।";
-
- // পরিচয় প্রশ্নের উত্তর
- if(!selectedImage && !pdfText && isIdentityQuestion(question)){
-  addMessage(question,"user");
-  addMessage(
-   "আমি Bangladesh AI, আপনার বাংলা AI সহকারী। কীভাবে আপনাকে সাহায্য করতে পারি?",
-   "ai"
-  );
-  questionBox.value="";
-  saveChatHistory();
-  setStatus("উত্তর তৈরি হয়েছে");
-  sendButton.disabled=false;
-  return;
- }
-
- const mode=document.getElementById("mode").value;
-
- let instruction=
- "তুমি Bangladesh AI নামের একটি AI সহকারী। "+
- "ব্যবহারকারী তোমার পরিচয় জানতে চাইলে বলবে তুমি Bangladesh AI। "+
- "নিজেকে ChatGPT বলে পরিচয় দেবে না। "+
- "তবে নিজের প্রকৃত প্রযুক্তিগত উৎস সম্পর্কে প্রশ্ন করলে সত্য তথ্য দেবে। "+
- "সহজ, পরিষ্কার ও সহায়ক বাংলায় উত্তর দাও।";
-
- if(mode==="translate"){
-  instruction+=" অনুবাদের কাজ করো। অর্থ ও বাক্যের ভাব ঠিক রাখো।";
- }
-
- if(mode==="coding"){
-  instruction+=" তুমি একজন দক্ষ প্রোগ্রামিং সহকারী। পরিষ্কার ও কার্যকর কোড দাও।";
- }
-
- if(pdfText){
-  prompt+="\n\nনিচের PDF-এর লেখা বিবেচনা করে উত্তর দাও:\n"+
-  pdfText.slice(0,40000);
- }
-
- const finalPrompt=instruction+"\n\nব্যবহারকারীর প্রশ্ন:\n"+prompt;
 
  addMessage(
   (question || "ফাইল বিশ্লেষণ")+
-  (selectedImage?" [ছবি সংযুক্ত]":"")+
-  (pdfText?" [PDF সংযুক্ত]":""),
+  (selectedImage?" [ছবি]":"")+
+  (pdfText?" [PDF]":""),
   "user"
  );
 
  questionBox.value="";
 
- const reply=addMessage("উত্তর তৈরি হচ্ছে...","ai");
+ // ছবি তৈরি
+ if(mode==="generate"){
+
+  const reply=addMessage(
+   "ছবি তৈরি হচ্ছে...","ai"
+  );
+
+  try{
+   setStatus("ছবি তৈরি হচ্ছে...");
+
+   const image=await puter.ai.txt2img(
+    question
+   );
+
+   reply.textContent="তৈরি করা ছবি:";
+   reply.appendChild(image);
+
+   lastAnswer="আপনার অনুরোধ অনুযায়ী ছবি তৈরি করা হয়েছে।";
+   setStatus("ছবি তৈরি হয়েছে");
+
+  }catch(error){
+   reply.textContent=
+   "ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।";
+   setStatus("ছবি তৈরিতে সমস্যা");
+   console.error(error);
+  }
+
+  mode="normal";
+  questionBox.placeholder="যেকোনো প্রশ্ন লিখুন...";
+  sendButton.disabled=false;
+  saveChatHistory();
+  return;
+ }
+
+ // পরিচয়
+ if(!selectedImage && !pdfText &&
+ isIdentityQuestion(question)){
+
+  lastAnswer=
+  "আমি Bangladesh AI, আপনার বাংলা AI সহকারী।";
+
+  addMessage(lastAnswer,"ai");
+  setStatus("উত্তর তৈরি হয়েছে");
+  sendButton.disabled=false;
+  saveChatHistory();
+  return;
+ }
+
+ let instruction=
+ "তুমি Bangladesh AI নামের একটি AI সহকারী। "+
+ "নিজেকে Bangladesh AI হিসেবে পরিচয় দেবে। "+
+ "প্রযুক্তিগত উৎস জানতে চাইলে সত্য বলবে। "+
+ "সহজ বাংলায় উত্তর দেবে।";
+
+ if(mode==="translate"){
+  instruction+=" লেখাটি অনুবাদ করো।";
+ }
+
+ if(mode==="coding"){
+  instruction+=" পরিষ্কার ও কার্যকর কোড দাও।";
+ }
+
+ let prompt=question || "ফাইলটি বিশ্লেষণ করো";
+
+ if(pdfText){
+  prompt+="\nPDF-এর লেখা:\n"+
+  pdfText.slice(0,40000);
+ }
+
+ const finalPrompt=
+ instruction+"\nপ্রশ্ন:\n"+prompt;
+
+ const reply=addMessage(
+  "উত্তর তৈরি হচ্ছে...","ai"
+ );
+
+ setStatus("AI উত্তর তৈরি করছে...");
 
  try{
 
@@ -330,32 +450,33 @@ async function askAI(){
     {}
    );
   }else{
-   response=await puter.ai.chat(finalPrompt);
+   response=await puter.ai.chat(
+    finalPrompt
+   );
   }
 
-  reply.textContent=getAnswerText(response);
+  lastAnswer=getAnswerText(response);
+  reply.textContent=lastAnswer;
   setStatus("উত্তর তৈরি হয়েছে");
 
  }catch(error){
-  console.error(error);
   reply.textContent=
-   "দুঃখিত, AI সংযোগে সমস্যা হয়েছে। আবার চেষ্টা করুন।";
-  setStatus("AI সংযোগে সমস্যা হয়েছে");
+  "দুঃখিত, আবার চেষ্টা করুন।";
+  setStatus("AI সংযোগে সমস্যা");
+  console.error(error);
  }
 
- selectedImage=null;
- pdfText="";
- imageInput.value="";
- pdfInput.value="";
- preview.style.display="none";
- fileInfo.textContent="কোনো ফাইল নির্বাচন করা হয়নি";
+ mode="normal";
+ questionBox.placeholder="যেকোনো প্রশ্ন লিখুন...";
 
+ resetFiles();
  saveChatHistory();
+
  sendButton.disabled=false;
  chat.scrollTop=chat.scrollHeight;
 }
 
-// বাংলা ভয়েস ইনপুট
+// মাইক্রোফোন
 function startVoice(){
 
  const SpeechRecognition=
@@ -363,16 +484,17 @@ function startVoice(){
  window.webkitSpeechRecognition;
 
  if(!window.isSecureContext){
-  setStatus("নিরাপদ HTTPS সংযোগ প্রয়োজন");
+  setStatus("HTTPS সংযোগ প্রয়োজন");
   return;
  }
 
  if(!SpeechRecognition){
-  setStatus("Chrome আপডেট করুন অথবা ভয়েস সুবিধা পরীক্ষা করুন");
+  setStatus("Chrome আপডেট করুন");
   return;
  }
 
  try{
+
   const recognition=new SpeechRecognition();
 
   recognition.lang="bn-BD";
@@ -388,60 +510,75 @@ function startVoice(){
   recognition.onresult=(event)=>{
    questionBox.value=
    event.results[0][0].transcript;
-   setStatus("কথা লেখা হয়েছে। এবার পাঠান চাপুন।");
+   setStatus("কথা লেখা হয়েছে। পাঠান চাপুন।");
   };
 
   recognition.onerror=(event)=>{
+
    const errors={
-    "not-allowed":"মাইক্রোফোন অনুমতি পাওয়া যায়নি।",
-    "service-not-allowed":"ভয়েস সার্ভিস অনুমোদিত নয়।",
-    "no-speech":"কোনো কথা শোনা যায়নি।",
-    "audio-capture":"মাইক্রোফোন পাওয়া যাচ্ছে না।",
-    "network":"নেটওয়ার্ক সমস্যা হয়েছে।",
-    "aborted":"ভয়েস বন্ধ করা হয়েছে।"
+    "not-allowed":"মাইক্রোফোন অনুমতি দিন",
+    "service-not-allowed":"ভয়েস সার্ভিস অনুমোদিত নয়",
+    "no-speech":"কোনো কথা শোনা যায়নি",
+    "audio-capture":"মাইক্রোফোন পাওয়া যায়নি",
+    "network":"নেটওয়ার্ক সমস্যা",
+    "aborted":"ভয়েস বন্ধ হয়েছে"
    };
 
-   setStatus(errors[event.error] || "ভয়েস সমস্যা: "+event.error);
+   setStatus(
+    errors[event.error] || event.error
+   );
   };
 
   recognition.start();
 
  }catch(error){
-  setStatus("মাইক্রোফোন চালু করা যায়নি");
-  console.error(error);
+  setStatus("মাইক্রোফোন চালু হয়নি");
  }
 }
 
-// বাংলা ভয়েস আউটপুট
+// AI-এর উত্তর শোনা
 function speakLastAnswer(){
 
- const messages=document.querySelectorAll(".message.ai");
+ closeMenu();
 
- if(!messages.length)return;
+ if(!lastAnswer){
+  const messages=document.querySelectorAll(
+   ".message.ai"
+  );
 
- const text=messages[messages.length-1].textContent;
+  if(messages.length){
+   lastAnswer=
+   messages[messages.length-1].textContent;
+  }
+ }
+
+ if(!lastAnswer)return;
 
  if(!("speechSynthesis" in window)){
-  setStatus("এই ব্রাউজারে ভয়েস সুবিধা নেই");
+  setStatus("ভয়েস আউটপুট নেই");
   return;
  }
 
  speechSynthesis.cancel();
 
- const speech=new SpeechSynthesisUtterance(text);
+ const speech=
+ new SpeechSynthesisUtterance(
+  lastAnswer
+ );
+
  speech.lang="bn-BD";
- speech.rate=0.9;
+ speech.rate=.9;
 
  speechSynthesis.speak(speech);
- setStatus("AI-এর উত্তর শোনানো হচ্ছে...");
+
+ setStatus("উত্তর শোনানো হচ্ছে...");
 }
 
-// Enter নয়, পাঠান বাটন দিয়ে পাঠানো হবে
-window.addEventListener("load",function(){
+window.addEventListener("load",()=>{
  loadChatHistory();
  setStatus("Bangladesh AI প্রস্তুত");
 });
-</script>
 
+</script>
 </body>
 </html>
