@@ -14,8 +14,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Configure Worker
+        run: |
+          printf 'name = "bangladesh-ai-backend"\nmain = "worker.js"\ncompatibility_date = "2026-12-29"\n\n[ai]\nbinding = "AI"\n' > wrangler.toml
+
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: 014478c2f0d02d34594402aafb42a23c
-          command: deploy worker.js --name bangladesh-ai-backend
+          wranglerVersion: "4"
+          command: deploy
