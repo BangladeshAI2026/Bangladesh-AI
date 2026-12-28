@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1412">
 <title>Bangladesh AI</title>
 
 <script src="https://js.puter.com/v2/"></script>
@@ -27,6 +28,7 @@ button{cursor:pointer;border:0;border-radius:10px;padding:10px;background:#16443
 .controls{display:flex;gap:8px;align-items:end}
 textarea{flex:1;min-width:0;resize:none;background:#14221e;color:white;border:1px solid #356151;border-radius:14px;padding:12px;font-size:16px;min-height:50px;max-height:120px}
 #status{font-size:12px;color:#a7c4b7;padding:5px}
+img{max-width:100%;height:auto;border-radius:10px}
 </style>
 </head>
 
@@ -66,7 +68,6 @@ textarea{flex:1;min-width:0;resize:none;background:#14221e;color:white;border:1p
  </div>
 
  <div id="status">সাধারণ AI Chat</div>
-
  <div class="controls">
   <button onclick="toggleMenu()">＋</button>
   <textarea id="input" rows="1" placeholder="আপনার প্রশ্ন লিখুন..."></textarea>
@@ -92,8 +93,11 @@ let videoFrames=[];
 let busy=false;
 
 if(window.pdfjsLib){
- pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+ pdfjsLib.GlobalWorkerOptions.workerSrc=
+ "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 }
+
+/* PERSONAL MEMORY */
 
 function getMemory(){
  try{
@@ -104,7 +108,8 @@ function getMemory(){
 }
 
 function saveName(name){
- name=name.trim().replace(/^[,.:;!?।]+|[,.:;!?।]+$/g,"");
+ name=String(name||"").trim();
+ name=name.replace(/^[,.:;!?।]+|[,.:;!?।]+$/g,"");
  if(!name)return false;
 
  const memory=getMemory();
@@ -118,61 +123,98 @@ function saveName(name){
  }
 }
 
-function asksName(text){
- let t=text.toLowerCase().trim();
+/* QUESTION DETECTION */
 
- return (
-  /আমার\s+নাম\s*(কি|কী|বল|বলো|বলেন|মনে|জানো|জানেন)/.test(t) ||
-  /আমার\s+নামটা\s*(কি|কী|বল|বলো|মনে)/.test(t) ||
-  /\bamar\s+(name|nam|naam)\s+(ki|kee|bolo|bol|bolen|mone|jano|janen)\b/i.test(t) ||
-  /\bamar\s+namta\s+(ki|bolo|mone)\b/i.test(t) ||
-  /what(?:'s| is)\s+my\s+name/i.test(t) ||
-  /do you (remember|know)\s+my\s+name/i.test(t)
- );
+function normalizeText(text){
+ return String(text||"")
+ .toLowerCase()
+ .trim()
+ .replace(/[?？!！।,，.]/g," ")
+ .replace(/\s+/g," ");
 }
 
+function asksName(text){
+ let t=normalizeText(text);
+
+ const bengali=[
+  /^আমার নাম (কি|কী|বল|বলো|বলেন|মনে|জানো|জানেন)$/,
+  /^আমার নামটা (কি|কী|বল|বলো|মনে)$/,
+  /^আমার নাম কি মনে আছে$/,
+  /^আমার নাম মনে আছে কি$/,
+  /^আমাকে কি নামে ডাকবে$/
+ ];
+
+ const english=[
+  /^amar nam (ki|kee|bolo|bol|bolen|mone|jano|janen)$/,
+  /^amar naam (ki|kee|bolo|bol|bolen|mone|jano|janen)$/,
+  /^amar name (ki|kee|bolo|bol|mone|jano)$/,
+  /^amar namta (ki|bolo|mone)$/,
+  /^what is my name$/,
+  /^what's my name$/,
+  /^do you remember my name$/,
+  /^do you know my name$/
+ ];
+
+ return bengali.some(r=>r.test(t))||
+        english.some(r=>r.test(t));
+}
+
+/* NAME SAVING */
+
 function detectName(text){
- let value=text.trim();
+ let value=String(text||"").trim();
 
  if(asksName(value))return null;
 
- let patterns=[
-  /^আমার\s+নাম\s+হলো\s+(.+)/i,
-  /^আমার\s+নাম\s+হচ্ছে\s+(.+)/i,
-  /^আমার\s+নাম\s+(.+)/i,
-  /^amar\s+(?:naam|nam|name)\s+(?:holo|hocche|hoilo|is)\s+(.+)/i,
-  /^amar\s+(?:naam|nam|name)\s+(.+)/i,
-  /^my\s+name\s+is\s+(.+)/i
+ const patterns=[
+  /^আমার\s+নাম\s+হলো\s+(.+)$/i,
+  /^আমার\s+নাম\s+হচ্ছে\s+(.+)$/i,
+  /^আমার\s+নাম\s+(.+)$/i,
+  /^amar\s+(?:naam|nam|name)\s+(?:holo|hocche|hoilo|is)\s+(.+)$/i,
+  /^amar\s+(?:naam|nam|name)\s+(.+)$/i,
+  /^my\s+name\s+is\s+(.+)$/i
  ];
 
- for(let pattern of patterns){
-  let match=value.match(pattern);
+ for(const pattern of patterns){
+  const match=value.match(pattern);
+  if(!match)continue;
 
-  if(match){
-   let name=match[1]
-    .replace(/[,।!?;].*$/,"")
-    .replace(/\b(mone rakho|mone rekho|mone rakhba|remember|please|save)\b.*$/i,"")
-    .replace(/(মনে রাখো|মনে রেখো|মনে রাখবা|মনে রাখবেন).*$/,"")
-    .trim();
+  let name=match[1].trim();
 
-   if(name&&name.length<60)return name;
-  }
+  name=name
+   .replace(/[,.!?;।]+$/g,"")
+   .replace(/\s+(মনে রাখো|মনে রেখো|মনে রাখবেন|মনে রাখবা).*$/,"")
+   .replace(/\s+(mone rakho|mone rekho|remember|please|save).*$/i,"")
+   .trim();
+
+  if(!name||name.length>60)return null;
+
+  /* প্রশ্ন বা নির্দেশকে নাম হিসেবে সংরক্ষণ করবে না */
+  if(/^(কি|কী|কেন|কোথায়|কোথায়|বল|বলো|বলেন|জানো|জানেন)$/i.test(name))return null;
+  if(/^(ki|kee|keno|kothay|bolo|bolen|jano|janen)$/i.test(name))return null;
+
+  return name;
  }
 
  return null;
 }
 
+/* FOUNDER */
+
 function founderQuestion(text){
  return /প্রতিষ্ঠাতা|নির্মাতা|তোমাকে কে বানিয়েছে|তোমাকে কে বানিয়েছে|who made you|who created you|founder|creator/i.test(text);
 }
 
+/* CHAT */
+
 function addMessage(role,text,save=true){
- let div=document.createElement("div");
+ const div=document.createElement("div");
  div.className="message "+role;
  div.textContent=text;
 
  document.getElementById("chat").appendChild(div);
- document.getElementById("chat").scrollTop=document.getElementById("chat").scrollHeight;
+ document.getElementById("chat").scrollTop=
+ document.getElementById("chat").scrollHeight;
 
  if(role==="ai")lastAnswer=text;
 
@@ -196,7 +238,9 @@ function loadHistory(){
  }
 
  if(history.length){
-  history.forEach(item=>addMessage(item.role,item.content,false));
+  history.forEach(item=>{
+   addMessage(item.role,item.content,false);
+  });
  }else{
   addMessage("ai","আসসালামু আলাইকুম! আমি Bangladesh AI। আপনাকে কীভাবে সাহায্য করতে পারি?",false);
  }
@@ -208,7 +252,6 @@ function clearChat(){
  history=[];
  localStorage.removeItem(chatKey);
  document.getElementById("chat").innerHTML="";
-
  addMessage("ai","চ্যাট মুছে গেছে। আপনার ব্যক্তিগত নাম আলাদা মেমোরিতে থাকবে।",false);
 }
 
@@ -220,14 +263,14 @@ function clearMemory(){
 }
 
 function toggleMenu(){
- let menu=document.getElementById("menu");
+ const menu=document.getElementById("menu");
  menu.style.display=menu.style.display==="block"?"none":"block";
 }
 
 function chooseMode(value){
  mode=value;
 
- let labels={
+ const labels={
   chat:"সাধারণ AI Chat",
   image:"ছবি তৈরি",
   edit:"ছবি এডিট",
@@ -245,13 +288,17 @@ function chooseMode(value){
  document.getElementById("menu").style.display="none";
 }
 
+/* AI INSTRUCTIONS */
+
 function instruction(){
  const memory=getMemory();
 
- let text="তুমি Bangladesh AI। সবসময় নিজেকে Bangladesh AI হিসেবে পরিচয় দেবে। বাংলা ভাষায় সহজভাবে উত্তর দেবে।";
+ let text=
+ "তুমি Bangladesh AI। সবসময় নিজেকে Bangladesh AI হিসেবে পরিচয় দেবে। বাংলা ভাষায় সহজভাবে উত্তর দেবে।";
 
  if(memory.name){
-  text+=" ব্যবহারকারীর মনে রাখা নাম: "+memory.name+"।";
+  text+=" ব্যবহারকারীর মনে রাখা নাম: "+memory.name+
+  "। ব্যবহারকারী নিজের নাম জানতে চাইলে এই নাম বলবে।";
  }
 
  if(mode==="hsc")text+=" তুমি বাংলাদেশের HSC শিক্ষার্থীদের শিক্ষক।";
@@ -270,10 +317,8 @@ function getText(result){
  if(typeof result==="string")return result;
 
  if(result?.message?.content){
-  let content=result.message.content;
-
+  const content=result.message.content;
   if(typeof content==="string")return content;
-
   if(Array.isArray(content)){
    return content.map(x=>x.text||"").join("\n");
   }
@@ -282,27 +327,31 @@ function getText(result){
  return String(result||"");
 }
 
+/* SEND MESSAGE */
+
 async function sendMessage(){
- let input=document.getElementById("input");
- let text=input.value.trim();
+ const input=document.getElementById("input");
+ const text=input.value.trim();
 
  if(!text||busy)return;
 
  input.value="";
  addMessage("user",text);
 
+ /* নিজের নাম জিজ্ঞেস করলে */
  if(asksName(text)){
-  let memory=getMemory();
+  const memory=getMemory();
 
   if(memory.name){
    addMessage("ai","তোমার নাম "+memory.name+"।");
   }else{
-   addMessage("ai","তোমার নাম এখনো আমার ব্যক্তিগত মেমোরিতে নেই। তোমার নাম কী?");
+   addMessage("ai","তোমার নাম এখনো আমার মেমোরিতে নেই। তোমার নাম কী?");
   }
   return;
  }
 
- let name=detectName(text);
+ /* ব্যবহারকারীর নাম সংরক্ষণ */
+ const name=detectName(text);
 
  if(name){
   if(saveName(name)){
@@ -313,6 +362,7 @@ async function sendMessage(){
   return;
  }
 
+ /* প্রতিষ্ঠাতার প্রশ্ন */
  if(founderQuestion(text)){
   addMessage("ai","Bangladesh AI-এর প্রতিষ্ঠাতা ও নির্মাতা Ekrami Ahmed (Antor)। তিনি ChatGPT-এর সহায়তায় এটি তৈরি করেছেন।");
   return;
@@ -322,9 +372,11 @@ async function sendMessage(){
  document.getElementById("status").textContent="উত্তর তৈরি হচ্ছে...";
 
  try{
+
+  /* IMAGE GENERATION */
   if(mode==="image"){
-   let result=await puter.ai.txt2img(text);
-   let div=document.createElement("div");
+   const result=await puter.ai.txt2img(text);
+   const div=document.createElement("div");
    div.className="message ai";
 
    if(result instanceof HTMLElement){
@@ -338,6 +390,7 @@ async function sendMessage(){
    return;
   }
 
+  /* IMAGE EDIT */
   if(mode==="edit"){
    if(!selectedImage){
     addMessage("ai","আগে একটি ছবি নির্বাচন করো।");
@@ -349,8 +402,8 @@ async function sendMessage(){
     return;
    }
 
-   let edited=await puter.ai.img2img(selectedImage,text);
-   let div=document.createElement("div");
+   const edited=await puter.ai.img2img(selectedImage,text);
+   const div=document.createElement("div");
    div.className="message ai";
 
    if(edited instanceof HTMLElement){
@@ -371,12 +424,13 @@ async function sendMessage(){
   }
 
   if(videoFrames.length){
-   prompt+="ভিডিও থেকে নেওয়া কয়েকটি ফ্রেমের ভিত্তিতে উত্তর দাও।\n";
+   prompt+="ভিডিও থেকে "+videoFrames.length+
+   "টি ফ্রেম নেওয়া হয়েছে। তবে ফ্রেমগুলো এখনো AI মডেলে পাঠানো হয়নি।\n";
   }
 
   prompt+="ব্যবহারকারীর প্রশ্ন: "+text;
 
-  let messages=[
+  const messages=[
    {role:"system",content:instruction()},
    ...history.slice(-12).map(item=>({
     role:item.role==="ai"?"assistant":"user",
@@ -385,20 +439,26 @@ async function sendMessage(){
    {role:"user",content:prompt}
   ];
 
+  let result;
+
   if(selectedImage){
-   messages=[{
-    role:"user",
-    content:[
-     {type:"text",text:prompt},
-     {type:"image_url",image_url:{url:selectedImage}}
-    ]
-   }];
+   result=await puter.ai.chat([
+    {
+     role:"user",
+     content:[
+      {type:"text",text:prompt},
+      {type:"image_url",image_url:{url:selectedImage}}
+     ]
+    }
+   ]);
+  }else{
+   result=await puter.ai.chat(messages);
   }
 
-  let result=await puter.ai.chat(messages);
   addMessage("ai",getText(result));
 
  }catch(error){
+  console.error(error);
   addMessage("ai","দুঃখিত, AI সেবায় সমস্যা হয়েছে। আবার চেষ্টা করুন।");
  }finally{
   busy=false;
@@ -406,16 +466,17 @@ async function sendMessage(){
  }
 }
 
+/* IMAGE UPLOAD */
+
 function selectImage(){
  document.getElementById("imageFile").click();
 }
 
 document.getElementById("imageFile").onchange=function(e){
- let file=e.target.files[0];
-
+ const file=e.target.files[0];
  if(!file)return;
 
- let reader=new FileReader();
+ const reader=new FileReader();
 
  reader.onload=function(){
   selectedImage=reader.result;
@@ -425,13 +486,14 @@ document.getElementById("imageFile").onchange=function(e){
  reader.readAsDataURL(file);
 };
 
+/* PDF READER */
+
 function selectPDF(){
  document.getElementById("pdfFile").click();
 }
 
 document.getElementById("pdfFile").onchange=async function(e){
- let file=e.target.files[0];
-
+ const file=e.target.files[0];
  if(!file)return;
 
  if(file.size>15*1024*1024){
@@ -440,38 +502,40 @@ document.getElementById("pdfFile").onchange=async function(e){
  }
 
  try{
-  let pdf=await pdfjsLib.getDocument({
+  const pdf=await pdfjsLib.getDocument({
    data:await file.arrayBuffer()
   }).promise;
 
   pdfText="";
 
   for(let i=1;i<=pdf.numPages;i++){
-   let page=await pdf.getPage(i);
-   let content=await page.getTextContent();
+   const page=await pdf.getPage(i);
+   const content=await page.getTextContent();
 
    pdfText+="\nপৃষ্ঠা "+i+"\n";
    pdfText+=content.items.map(x=>x.str).join(" ");
   }
 
-  addMessage("ai","PDF-এর "+pdf.numPages+"টি পৃষ্ঠা থেকে লেখা পড়া হয়েছে। এখন প্রশ্ন করো।");
+  addMessage("ai","PDF-এর "+pdf.numPages+
+  "টি পৃষ্ঠা থেকে লেখা পড়া হয়েছে। এখন প্রশ্ন করো।");
 
  }catch(error){
   addMessage("ai","PDF পড়া যায়নি।");
  }
 };
 
+/* VIDEO SELECT */
+
 function selectVideo(){
  document.getElementById("videoFile").click();
 }
 
 document.getElementById("videoFile").onchange=function(e){
- let file=e.target.files[0];
-
+ const file=e.target.files[0];
  if(!file)return;
 
- let video=document.createElement("video");
- let url=URL.createObjectURL(file);
+ const video=document.createElement("video");
+ const url=URL.createObjectURL(file);
 
  video.src=url;
  video.muted=true;
@@ -479,43 +543,55 @@ document.getElementById("videoFile").onchange=function(e){
  video.onloadedmetadata=async function(){
   videoFrames=[];
 
-  let canvas=document.createElement("canvas");
+  const canvas=document.createElement("canvas");
   canvas.width=320;
   canvas.height=180;
 
-  let ctx=canvas.getContext("2d");
+  const ctx=canvas.getContext("2d");
+  const count=Math.min(6,Math.max(1,Math.floor(video.duration)));
 
-  for(let i=0;i<6;i++){
-   let time=video.duration*i/6;
+  try{
+   for(let i=0;i<count;i++){
+    const time=count===1?0:video.duration*i/count;
 
-   await new Promise(resolve=>{
-    video.onseeked=resolve;
-    video.currentTime=time||0.01;
-   });
+    await new Promise((resolve,reject)=>{
+     video.onseeked=resolve;
+     video.onerror=reject;
+     video.currentTime=time;
+    });
 
-   ctx.drawImage(video,0,0,320,180);
-   videoFrames.push(canvas.toDataURL("image/jpeg",0.7));
+    ctx.drawImage(video,0,0,320,180);
+    videoFrames.push(canvas.toDataURL("image/jpeg",0.7));
+   }
+
+   addMessage("ai","ভিডিওর "+videoFrames.length+
+   "টি ফ্রেম নেওয়া হয়েছে। এই সংস্করণে ভিডিওর অডিও বিশ্লেষণ নেই এবং ফ্রেমগুলো এখনো AI-তে পাঠানো হচ্ছে না।");
+
+  }catch(error){
+   addMessage("ai","ভিডিও থেকে ফ্রেম নেওয়া যায়নি।");
+  }finally{
+   URL.revokeObjectURL(url);
   }
-
-  URL.revokeObjectURL(url);
-
-  addMessage("ai","ভিডিওর ৬টি ফ্রেম নেওয়া হয়েছে। এই সংস্করণে ভিডিওর অডিও বিশ্লেষণ সংযুক্ত নেই।");
  };
 };
 
+/* VOICE INPUT */
+
 function voiceInput(){
- let Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+ const Recognition=window.SpeechRecognition||
+ window.webkitSpeechRecognition;
 
  if(!Recognition){
   alert("এই ব্রাউজারে ভয়েস ইনপুট চালু নেই।");
   return;
  }
 
- let recognition=new Recognition();
+ const recognition=new Recognition();
  recognition.lang="bn-BD";
 
  recognition.onresult=function(event){
-  document.getElementById("input").value=event.results[0][0].transcript;
+  document.getElementById("input").value=
+  event.results[0][0].transcript;
  };
 
  recognition.onerror=function(){
@@ -525,15 +601,19 @@ function voiceInput(){
  recognition.start();
 }
 
+/* SPEAK ANSWER */
+
 function speakLast(){
  if(!lastAnswer)return;
 
- let speech=new SpeechSynthesisUtterance(lastAnswer);
+ const speech=new SpeechSynthesisUtterance(lastAnswer);
  speech.lang="bn-BD";
 
  speechSynthesis.cancel();
  speechSynthesis.speak(speech);
 }
+
+/* LOGIN */
 
 async function login(){
  try{
@@ -543,6 +623,8 @@ async function login(){
   addMessage("ai","Login সম্পন্ন হয়নি।");
  }
 }
+
+/* ENTER TO SEND */
 
 document.getElementById("input").addEventListener("keydown",function(e){
  if(e.key==="Enter"&&!e.shiftKey){
