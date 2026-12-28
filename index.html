@@ -2,8 +2,7 @@
 <html lang="bn">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b1412">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bangladesh AI</title>
 
 <script src="https://js.puter.com/v2/"></script>
@@ -11,95 +10,27 @@
 
 <style>
 *{box-sizing:border-box}
-body{
- margin:0;
- background:#0b1412;
- color:white;
- font-family:Arial,sans-serif;
-}
-header{
- padding:15px;
- border-bottom:1px solid #26443a;
- display:flex;
- align-items:center;
- justify-content:space-between;
-}
+body{margin:0;background:#0b1412;color:white;font-family:Arial,sans-serif}
+header{padding:15px;border-bottom:1px solid #26443a;display:flex;align-items:center;justify-content:space-between}
 .brand{display:flex;align-items:center;gap:10px}
-.logo{
- width:42px;height:42px;
- border-radius:50%;
- background:#006a4e;
- color:white;
- display:grid;place-items:center;
- font-weight:bold;
- font-size:24px;
- border:3px solid #f42a41;
-}
+.logo{width:42px;height:42px;border-radius:50%;background:#006a4e;display:grid;place-items:center;font-weight:bold;font-size:24px;border:3px solid #f42a41}
 h1{font-size:21px;margin:0}
 small{color:#a7c4b7}
-button{
- cursor:pointer;
- border:0;
- border-radius:10px;
- padding:10px;
- background:#164438;
- color:white;
- font-size:15px;
-}
-#chat{
- height:calc(100dvh - 205px);
- overflow:auto;
- padding:15px;
-}
-.message{
- padding:12px;
- margin:10px 0;
- border-radius:13px;
- white-space:pre-wrap;
- line-height:1.6;
- overflow-wrap:anywhere;
-}
+button{cursor:pointer;border:0;border-radius:10px;padding:10px;background:#164438;color:white;font-size:15px}
+#chat{height:calc(100dvh - 205px);overflow:auto;padding:15px}
+.message{padding:12px;margin:10px 0;border-radius:13px;white-space:pre-wrap;line-height:1.6;overflow-wrap:anywhere}
 .user{background:#164438;margin-left:12%}
 .ai{background:#15221e;margin-right:8%}
-#menu{
- display:none;
- padding:10px;
- max-height:40vh;
- overflow:auto;
- background:#13251f;
-}
-#menu button{
- width:48%;
- margin:1%;
- text-align:left;
-}
-#composer{
- position:fixed;
- bottom:0;
- width:100%;
- background:#0b1412;
- padding:12px;
- border-top:1px solid #26443a;
-}
+#menu{display:none;padding:10px;max-height:40vh;overflow:auto;background:#13251f}
+#menu button{width:48%;margin:1%;text-align:left}
+#composer{position:fixed;bottom:0;width:100%;background:#0b1412;padding:12px;border-top:1px solid #26443a}
 .controls{display:flex;gap:8px;align-items:end}
-textarea{
- flex:1;
- resize:none;
- background:#14221e;
- color:white;
- border:1px solid #356151;
- border-radius:14px;
- padding:12px;
- font-size:16px;
- min-height:50px;
- max-height:120px;
-}
+textarea{flex:1;min-width:0;resize:none;background:#14221e;color:white;border:1px solid #356151;border-radius:14px;padding:12px;font-size:16px;min-height:50px;max-height:120px}
 #status{font-size:12px;color:#a7c4b7;padding:5px}
 </style>
 </head>
 
 <body>
-
 <header>
  <div class="brand">
   <div class="logo">B</div>
@@ -114,7 +45,6 @@ textarea{
 <div id="chat"></div>
 
 <div id="composer">
-
  <div id="menu">
   <button onclick="selectImage()">ছবি নির্বাচন</button>
   <button onclick="selectPDF()">PDF নির্বাচন</button>
@@ -143,7 +73,6 @@ textarea{
   <button onclick="voiceInput()">🎙️</button>
   <button onclick="sendMessage()">➤</button>
  </div>
-
 </div>
 
 <input type="file" id="imageFile" accept="image/*" hidden>
@@ -151,7 +80,6 @@ textarea{
 <input type="file" id="videoFile" accept="video/*" hidden>
 
 <script>
-
 const chatKey="bangladeshAIHistory";
 const memoryKey="bangladeshAIPersonalMemory";
 
@@ -164,8 +92,7 @@ let videoFrames=[];
 let busy=false;
 
 if(window.pdfjsLib){
- pdfjsLib.GlobalWorkerOptions.workerSrc=
- "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+ pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 }
 
 function getMemory(){
@@ -177,10 +104,12 @@ function getMemory(){
 }
 
 function saveName(name){
- name=name.trim().replace(/^[,.:;!?]+|[,.:;!?]+$/g,"");
+ name=name.trim().replace(/^[,.:;!?।]+|[,.:;!?।]+$/g,"");
  if(!name)return false;
+
  const memory=getMemory();
  memory.name=name;
+
  try{
   localStorage.setItem(memoryKey,JSON.stringify(memory));
   return getMemory().name===name;
@@ -189,42 +118,48 @@ function saveName(name){
  }
 }
 
+function asksName(text){
+ let t=text.toLowerCase().trim();
+
+ return (
+  /আমার\s+নাম\s*(কি|কী|বল|বলো|বলেন|মনে|জানো|জানেন)/.test(t) ||
+  /আমার\s+নামটা\s*(কি|কী|বল|বলো|মনে)/.test(t) ||
+  /\bamar\s+(name|nam|naam)\s+(ki|kee|bolo|bol|bolen|mone|jano|janen)\b/i.test(t) ||
+  /\bamar\s+namta\s+(ki|bolo|mone)\b/i.test(t) ||
+  /what(?:'s| is)\s+my\s+name/i.test(t) ||
+  /do you (remember|know)\s+my\s+name/i.test(t)
+ );
+}
+
 function detectName(text){
  let value=text.trim();
 
+ if(asksName(value))return null;
+
  let patterns=[
-  /আমার নাম\s+([^,।!?;]+)/i,
-  /আমার নাম হলো\s+([^,।!?;]+)/i,
-  /আমার নাম হচ্ছে\s+([^,।!?;]+)/i,
-  /(?:amar|amar)\s+(?:naam|nam|name)\s+(.+)/i,
-  /my\s+name\s+is\s+(.+)/i
+  /^আমার\s+নাম\s+হলো\s+(.+)/i,
+  /^আমার\s+নাম\s+হচ্ছে\s+(.+)/i,
+  /^আমার\s+নাম\s+(.+)/i,
+  /^amar\s+(?:naam|nam|name)\s+(?:holo|hocche|hoilo|is)\s+(.+)/i,
+  /^amar\s+(?:naam|nam|name)\s+(.+)/i,
+  /^my\s+name\s+is\s+(.+)/i
  ];
 
  for(let pattern of patterns){
   let match=value.match(pattern);
+
   if(match){
    let name=match[1]
     .replace(/[,।!?;].*$/,"")
-    .replace(/\b(mone rakho|mone rekho|remember|please|save|mone rakhba)\b.*$/i,"")
+    .replace(/\b(mone rakho|mone rekho|mone rakhba|remember|please|save)\b.*$/i,"")
     .replace(/(মনে রাখো|মনে রেখো|মনে রাখবা|মনে রাখবেন).*$/,"")
     .trim();
 
-   if(name && name.length<60)return name;
+   if(name&&name.length<60)return name;
   }
  }
- return null;
-}
 
-function asksName(text){
- let t=text.toLowerCase().trim();
- return (
-  /আমার নাম (কি|কী|কতো|কত|বল)/.test(t) ||
-  /আমার নাম মনে আছে/.test(t) ||
-  /আমার নাম কি মনে/.test(t) ||
-  /amar\s+(name|nam|naam)\s+(ki|ki bolo|bolo|mone)/i.test(t) ||
-  /what('s| is)\s+my\s+name/i.test(t) ||
-  /do you remember my name/i.test(t)
- );
+ return null;
 }
 
 function founderQuestion(text){
@@ -235,9 +170,9 @@ function addMessage(role,text,save=true){
  let div=document.createElement("div");
  div.className="message "+role;
  div.textContent=text;
+
  document.getElementById("chat").appendChild(div);
- document.getElementById("chat").scrollTop=
- document.getElementById("chat").scrollHeight;
+ document.getElementById("chat").scrollTop=document.getElementById("chat").scrollHeight;
 
  if(role==="ai")lastAnswer=text;
 
@@ -256,7 +191,9 @@ function saveHistory(){
 function loadHistory(){
  try{
   history=JSON.parse(localStorage.getItem(chatKey))||[];
- }catch(e){history=[]}
+ }catch(e){
+  history=[];
+ }
 
  if(history.length){
   history.forEach(item=>addMessage(item.role,item.content,false));
@@ -267,14 +204,17 @@ function loadHistory(){
 
 function clearChat(){
  if(!confirm("শুধু চ্যাট মুছে ফেলবেন? ব্যক্তিগত নাম মুছবে না।"))return;
+
  history=[];
  localStorage.removeItem(chatKey);
  document.getElementById("chat").innerHTML="";
+
  addMessage("ai","চ্যাট মুছে গেছে। আপনার ব্যক্তিগত নাম আলাদা মেমোরিতে থাকবে।",false);
 }
 
 function clearMemory(){
  if(!confirm("ব্যক্তিগত মেমোরি মুছে ফেলবেন?"))return;
+
  localStorage.removeItem(memoryKey);
  addMessage("ai","ব্যক্তিগত মেমোরি মুছে গেছে।");
 }
@@ -286,6 +226,7 @@ function toggleMenu(){
 
 function chooseMode(value){
  mode=value;
+
  let labels={
   chat:"সাধারণ AI Chat",
   image:"ছবি তৈরি",
@@ -299,12 +240,14 @@ function chooseMode(value){
   web:"ইন্টারনেট সার্চ",
   agent:"AI Agent"
  };
+
  document.getElementById("status").textContent=labels[value];
  document.getElementById("menu").style.display="none";
 }
 
 function instruction(){
  const memory=getMemory();
+
  let text="তুমি Bangladesh AI। সবসময় নিজেকে Bangladesh AI হিসেবে পরিচয় দেবে। বাংলা ভাষায় সহজভাবে উত্তর দেবে।";
 
  if(memory.name){
@@ -325,23 +268,39 @@ function instruction(){
 
 function getText(result){
  if(typeof result==="string")return result;
+
  if(result?.message?.content){
   let content=result.message.content;
+
   if(typeof content==="string")return content;
+
   if(Array.isArray(content)){
    return content.map(x=>x.text||"").join("\n");
   }
  }
+
  return String(result||"");
 }
 
 async function sendMessage(){
  let input=document.getElementById("input");
  let text=input.value.trim();
+
  if(!text||busy)return;
 
  input.value="";
  addMessage("user",text);
+
+ if(asksName(text)){
+  let memory=getMemory();
+
+  if(memory.name){
+   addMessage("ai","তোমার নাম "+memory.name+"।");
+  }else{
+   addMessage("ai","তোমার নাম এখনো আমার ব্যক্তিগত মেমোরিতে নেই। তোমার নাম কী?");
+  }
+  return;
+ }
 
  let name=detectName(text);
 
@@ -350,16 +309,6 @@ async function sendMessage(){
    addMessage("ai","ঠিক আছে, তোমার নাম "+name+"। আমি ব্যক্তিগত মেমোরিতে মনে রাখলাম।");
   }else{
    addMessage("ai","দুঃখিত, নামটি মেমোরিতে সেভ করা যায়নি।");
-  }
-  return;
- }
-
- if(asksName(text)){
-  let memory=getMemory();
-  if(memory.name){
-   addMessage("ai","তোমার নাম "+memory.name+"।");
-  }else{
-   addMessage("ai","তোমার নাম এখনো আমার ব্যক্তিগত মেমোরিতে নেই।");
   }
   return;
  }
@@ -373,17 +322,18 @@ async function sendMessage(){
  document.getElementById("status").textContent="উত্তর তৈরি হচ্ছে...";
 
  try{
-
   if(mode==="image"){
    let result=await puter.ai.txt2img(text);
    let div=document.createElement("div");
    div.className="message ai";
+
    if(result instanceof HTMLElement){
     result.style.maxWidth="100%";
     div.appendChild(result);
    }else{
     div.textContent="ছবি তৈরি করা যায়নি।";
    }
+
    document.getElementById("chat").appendChild(div);
    return;
   }
@@ -402,12 +352,14 @@ async function sendMessage(){
    let edited=await puter.ai.img2img(selectedImage,text);
    let div=document.createElement("div");
    div.className="message ai";
+
    if(edited instanceof HTMLElement){
     edited.style.maxWidth="100%";
     div.appendChild(edited);
    }else{
     div.textContent="ছবি এডিট করা যায়নি।";
    }
+
    document.getElementById("chat").appendChild(div);
    return;
   }
@@ -460,12 +412,16 @@ function selectImage(){
 
 document.getElementById("imageFile").onchange=function(e){
  let file=e.target.files[0];
+
  if(!file)return;
+
  let reader=new FileReader();
+
  reader.onload=function(){
   selectedImage=reader.result;
   addMessage("ai","ছবি নির্বাচন হয়েছে। এখন ছবিটি সম্পর্কে প্রশ্ন করো।");
  };
+
  reader.readAsDataURL(file);
 };
 
@@ -475,6 +431,7 @@ function selectPDF(){
 
 document.getElementById("pdfFile").onchange=async function(e){
  let file=e.target.files[0];
+
  if(!file)return;
 
  if(file.size>15*1024*1024){
@@ -492,6 +449,7 @@ document.getElementById("pdfFile").onchange=async function(e){
   for(let i=1;i<=pdf.numPages;i++){
    let page=await pdf.getPage(i);
    let content=await page.getTextContent();
+
    pdfText+="\nপৃষ্ঠা "+i+"\n";
    pdfText+=content.items.map(x=>x.str).join(" ");
   }
@@ -509,10 +467,12 @@ function selectVideo(){
 
 document.getElementById("videoFile").onchange=function(e){
  let file=e.target.files[0];
+
  if(!file)return;
 
  let video=document.createElement("video");
  let url=URL.createObjectURL(file);
+
  video.src=url;
  video.muted=true;
 
@@ -522,6 +482,7 @@ document.getElementById("videoFile").onchange=function(e){
   let canvas=document.createElement("canvas");
   canvas.width=320;
   canvas.height=180;
+
   let ctx=canvas.getContext("2d");
 
   for(let i=0;i<6;i++){
@@ -554,8 +515,7 @@ function voiceInput(){
  recognition.lang="bn-BD";
 
  recognition.onresult=function(event){
-  document.getElementById("input").value=
-  event.results[0][0].transcript;
+  document.getElementById("input").value=event.results[0][0].transcript;
  };
 
  recognition.onerror=function(){
@@ -567,8 +527,10 @@ function voiceInput(){
 
 function speakLast(){
  if(!lastAnswer)return;
+
  let speech=new SpeechSynthesisUtterance(lastAnswer);
  speech.lang="bn-BD";
+
  speechSynthesis.cancel();
  speechSynthesis.speak(speech);
 }
@@ -590,7 +552,6 @@ document.getElementById("input").addEventListener("keydown",function(e){
 });
 
 loadHistory();
-
 </script>
 </body>
 </html>
