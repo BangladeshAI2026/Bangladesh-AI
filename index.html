@@ -128,6 +128,7 @@ input[type=file]{display:none}
 <button onclick="login()">🔐 Login / Sign Up</button>
 <button onclick="speakLastAnswer()">🔊 উত্তর শুনুন</button>
 <button onclick="clearChat()">🗑️ চ্যাট মুছুন</button>
+<button onclick="clearPersonalMemory()">🧠 Personal Memory মুছুন</button>
 </div>
 
 <input type="file" id="imageInput" accept="image/*">
@@ -172,6 +173,86 @@ let busy=false;
 const MAX_HISTORY=40;
 const MAX_PDF_MB=25;
 const MAX_VIDEO_MB=50;
+
+// আলাদা Personal Memory
+const personalMemoryKey="bangladeshAIPersonalMemory";
+
+function getPersonalMemory(){
+ try{
+  return JSON.parse(
+   localStorage.getItem(personalMemoryKey)||"{}"
+  );
+ }catch(e){
+  return {};
+ }
+}
+
+function savePersonalName(name){
+ try{
+  const memory=getPersonalMemory();
+  memory.name=name;
+  localStorage.setItem(
+   personalMemoryKey,
+   JSON.stringify(memory)
+  );
+  return true;
+ }catch(e){
+  return false;
+ }
+}
+
+function clearPersonalMemory(){
+ closeMenu();
+
+ if(confirm("Personal Memory মুছবেন?")){
+  try{
+   localStorage.removeItem(personalMemoryKey);
+   setStatus("Personal Memory মুছে গেছে");
+   addMessage(
+    "তোমার সংরক্ষিত Personal Memory মুছে গেছে।",
+    "ai"
+   );
+  }catch(e){
+   setStatus("Personal Memory মুছতে সমস্যা");
+  }
+ }
+}
+
+function personalMemoryAnswer(q){
+ const text=q.trim().replace(/[।.!?]+$/g,"").trim();
+
+ if(
+  /^(আমার নাম (কী|কি|কী ছিল|কি ছিল)|আমি কে|আমি তোমাকে আমার কী নাম বলেছিলাম)$/i.test(text)
+ ){
+  const memory=getPersonalMemory();
+
+  if(memory.name){
+   return "তোমার নাম "+memory.name+"।";
+  }
+
+  return "তুমি এখনো আমাকে তোমার নাম বলোনি।";
+ }
+
+ const match=text.match(
+  /^(?:আমার নাম|আমাকে)\s+(.+)$/i
+ );
+
+ if(match){
+  const name=match[1]
+   .replace(/\s+(মনে রাখো|মনে রাখবে|মনে রাখবেন|বলে ডাকো|বলে ডাকবে)$/i,"")
+   .trim();
+
+  if(name&&name.length<=60){
+   if(savePersonalName(name)){
+    return "ঠিক আছে, তোমার নাম "+name+"। আমি মনে রাখব।";
+   }
+
+   return "তোমার নাম "+name+"। তবে এই ব্রাউজারে সংরক্ষণ করতে পারিনি।";
+  }
+ }
+
+ return null;
+}
 
 function setStatus(t){
  statusText.textContent=t;
@@ -331,7 +412,6 @@ function resetFiles(){
 }
 
 imageInput.addEventListener("change",function(){
-
  const f=this.files[0];
  if(!f)return;
 
@@ -346,7 +426,6 @@ imageInput.addEventListener("change",function(){
 });
 
 pdfInput.addEventListener("change",async function(){
-
  const f=this.files[0];
  if(!f)return;
 
@@ -358,7 +437,6 @@ pdfInput.addEventListener("change",async function(){
  }
 
  try{
-
   pdfjsLib.GlobalWorkerOptions.workerSrc=
   "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 
@@ -367,7 +445,6 @@ pdfInput.addEventListener("change",async function(){
   }).promise;
 
   for(let i=1;i<=pdf.numPages;i++){
-
    setStatus("PDF পড়া হচ্ছে: "+i+"/"+pdf.numPages);
 
    const p=await pdf.getPage(i);
@@ -392,7 +469,6 @@ pdfInput.addEventListener("change",async function(){
 });
 
 videoInput.addEventListener("change",function(){
-
  const f=this.files[0];
  if(!f)return;
 
@@ -409,7 +485,6 @@ videoInput.addEventListener("change",function(){
 });
 
 function findPDFContext(q){
-
  const words=q.toLowerCase()
  .split(/\s+/)
  .filter(w=>w.length>1);
@@ -431,7 +506,6 @@ function findPDFContext(q){
 }
 
 function getAnswerText(r){
-
  let c=r?.message?.content
  ??r?.content
  ??r?.answer
@@ -447,7 +521,6 @@ function getAnswerText(r){
 }
 
 function makeInstruction(){
-
  let p=
  "তুমি Bangladesh AI নামের বাংলা AI সহকারী। "+
  "সহজ ও নির্ভুল বাংলায় উত্তর দেবে। "+
@@ -455,8 +528,15 @@ function makeInstruction(){
  "প্রতিষ্ঠাতা সম্পর্কে সরাসরি প্রশ্ন করলে "+
  founderName+" নাম বলবে।";
 
- const extra={
+ const memory=getPersonalMemory();
 
+ if(memory.name){
+  p+="\nব্যবহারকারীর সংরক্ষিত নাম: "+
+  memory.name+
+  "। নিজের নাম Bangladesh AI এবং ব্যবহারকারীর নাম আলাদা।";
+ }
+
+ const extra={
  hsc:
  "তুমি বাংলাদেশের HSC শিক্ষক। "+
  "বোর্ডধাঁচের প্রশ্ন ও ব্যাখ্যা দেবে।",
@@ -489,7 +569,6 @@ function makeInstruction(){
 }
 
 async function getVideoFrames(file){
-
  const url=URL.createObjectURL(file);
  const video=document.createElement("video");
 
@@ -498,7 +577,6 @@ async function getVideoFrames(file){
  video.src=url;
 
  try{
-
   await new Promise((resolve,reject)=>{
    video.onloadedmetadata=resolve;
    video.onerror=()=>reject(
@@ -525,17 +603,14 @@ async function getVideoFrames(file){
 
   const ctx=canvas.getContext("2d");
   const frames=[];
-
   const count=6;
 
   for(let i=0;i<count;i++){
-
    setStatus("ভিডিও ফ্রেম পড়া হচ্ছে: "+(i+1)+"/"+count);
 
    const t=duration*(i+0.5)/count;
 
    await new Promise((resolve,reject)=>{
-
     const timer=setTimeout(
      ()=>reject(new Error("ভিডিও ফ্রেম পড়তে সমস্যা")),
      10000
@@ -549,9 +624,7 @@ async function getVideoFrames(file){
     video.currentTime=t;
    });
 
-   ctx.drawImage(
-    video,0,0,canvas.width,canvas.height
-   );
+   ctx.drawImage(video,0,0,canvas.width,canvas.height);
 
    const blob=await new Promise(resolve=>
     canvas.toBlob(resolve,"image/jpeg",0.75)
@@ -571,12 +644,10 @@ async function getVideoFrames(file){
 }
 
 async function analyzeVideo(file,q){
-
  const frames=await getVideoFrames(file);
  const notes=[];
 
  for(let i=0;i<frames.length;i++){
-
   setStatus("ভিডিও বিশ্লেষণ: "+(i+1)+"/"+frames.length);
 
   const r=await puter.ai.chat(
@@ -604,21 +675,16 @@ async function analyzeVideo(file,q){
 }
 
 async function editImage(file,q,reply){
-
  if(!q)throw new Error("ছবিতে কী পরিবর্তন চান লিখুন।");
 
  if(typeof puter.ai.img2img!=="function"){
-
   throw new Error(
    "এই Puter সংযোগে সরাসরি AI ছবি এডিটিং পাওয়া যায়নি। "+
    "শুধু নতুন ছবি তৈরি করে আসল ছবির এডিট হয়েছে বলা যাবে না।"
   );
  }
 
- const result=await puter.ai.img2img(
-  q,
-  file
- );
+ const result=await puter.ai.img2img(q,file);
 
  reply.textContent="সম্পাদিত ছবি:";
 
@@ -636,7 +702,6 @@ async function editImage(file,q,reply){
 }
 
 async function searchWeb(prompt){
-
  const result=await puter.ai.chat(
   prompt,
   {
@@ -654,7 +719,6 @@ async function searchWeb(prompt){
 }
 
 async function askAI(){
-
  if(busy)return;
 
  const q=questionBox.value.trim();
@@ -681,18 +745,36 @@ async function askAI(){
  setStatus("Bangladesh AI কাজ করছে...");
 
  try{
-
   if(
    !selectedImage&&!selectedVideo&&!pdfPages.length
    &&mode==="normal"
   ){
+
+   // প্রথমে ব্যবহারকারীর Personal Memory
+   const memoryAnswer=personalMemoryAnswer(q);
+
+   if(memoryAnswer){
+    reply.textContent=memoryAnswer;
+    lastAnswer=memoryAnswer;
+
+    remember("user",q);
+    remember("assistant",memoryAnswer);
+
+    setStatus("উত্তর তৈরি হয়েছে");
+    return;
+   }
+
+   // তারপর Bangladesh AI-এর পরিচয়
    const fr=founderAnswer(q);
 
    if(fr){
     reply.textContent=fr;
     lastAnswer=fr;
+
     remember("user",q);
     remember("assistant",fr);
+
+    setStatus("উত্তর তৈরি হয়েছে");
     return;
    }
   }
@@ -700,7 +782,6 @@ async function askAI(){
   let answer="";
 
   if(mode==="generate"){
-
    if(!q)throw new Error("ছবির বিবরণ লিখুন।");
 
    const result=await puter.ai.txt2img(q);
@@ -720,7 +801,6 @@ async function askAI(){
    answer="ছবি তৈরি হয়েছে।";
 
   }else if(mode==="edit"){
-
    if(!selectedImage){
     throw new Error("আগে একটি ছবি নির্বাচন করুন।");
    }
@@ -728,7 +808,6 @@ async function askAI(){
    answer=await editImage(selectedImage,q,reply);
 
   }else if(selectedVideo){
-
    answer=await analyzeVideo(
     selectedVideo,
     q||"ভিডিওতে কী দেখা যাচ্ছে?"
@@ -737,7 +816,6 @@ async function askAI(){
    reply.textContent=answer;
 
   }else{
-
    let prompt=makeInstruction();
 
    prompt+="\n\nআগের কথোপকথন:\n";
@@ -751,7 +829,6 @@ async function askAI(){
    prompt+="\nবর্তমান প্রশ্ন: "+q;
 
    if(pdfPages.length){
-
     prompt+=
     "\n\nPDF থেকে প্রাসঙ্গিক লেখা:\n"+
     findPDFContext(q)+
@@ -759,7 +836,6 @@ async function askAI(){
    }
 
    if(mode==="web"||mode==="jobs"){
-
     prompt+=
     "\nইন্টারনেট সার্চ করে যাচাইযোগ্য উৎসের লিংক দাও। "+
     "সার্চ বাস্তবে না হলে স্পষ্ট জানাও।";
@@ -767,7 +843,6 @@ async function askAI(){
     answer=await searchWeb(prompt);
 
    }else if(selectedImage){
-
     const result=await puter.ai.chat(
      prompt+
      "\nসংযুক্ত ছবিটি বিশ্লেষণ করো।",
@@ -777,7 +852,6 @@ async function askAI(){
     answer=getAnswerText(result);
 
    }else{
-
     const result=await puter.ai.chat(prompt);
     answer=getAnswerText(result);
    }
@@ -793,7 +867,6 @@ async function askAI(){
   setStatus("উত্তর তৈরি হয়েছে");
 
  }catch(e){
-
   reply.textContent=
   "সমস্যা হয়েছে: "+(e?.message||String(e));
 
@@ -801,7 +874,6 @@ async function askAI(){
   console.error(e);
 
  }finally{
-
   resetFiles();
   setMode("normal");
 
@@ -813,11 +885,9 @@ async function askAI(){
 }
 
 async function login(){
-
  closeMenu();
 
  try{
-
   if(!window.puter){
    throw new Error("Puter লোড হয়নি");
   }
@@ -842,7 +912,6 @@ async function login(){
 }
 
 function startVoice(){
-
  const SR=
  window.SpeechRecognition||
  window.webkitSpeechRecognition;
@@ -858,7 +927,6 @@ function startVoice(){
  }
 
  try{
-
   const r=new SR();
 
   r.lang="bn-BD";
@@ -895,11 +963,9 @@ function startVoice(){
 }
 
 function speakLastAnswer(){
-
  closeMenu();
 
  if(!lastAnswer){
-
   const a=history.filter(
    x=>x.role==="assistant"
   );
@@ -929,7 +995,6 @@ function speakLastAnswer(){
 }
 
 questionBox.addEventListener("keydown",e=>{
-
  if(e.key==="Enter"&&!e.shiftKey){
   e.preventDefault();
   askAI();
@@ -937,9 +1002,7 @@ questionBox.addEventListener("keydown",e=>{
 });
 
 window.addEventListener("load",()=>{
-
  loadChatHistory();
-
  setStatus("Bangladesh AI প্রস্তুত");
 });
 </script>
