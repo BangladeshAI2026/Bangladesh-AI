@@ -5,10 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b1412">
 <title>Bangladesh AI</title>
-
 <script src="https://js.puter.com/v2/"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#0b1412;color:white;font-family:Arial,sans-serif}
@@ -31,8 +29,8 @@ textarea{flex:1;min-width:0;resize:none;background:#14221e;color:white;border:1p
 img{max-width:100%;height:auto;border-radius:10px}
 </style>
 </head>
-
 <body>
+
 <header>
  <div class="brand">
   <div class="logo">B</div>
@@ -123,7 +121,7 @@ function saveName(name){
  }
 }
 
-/* QUESTION DETECTION */
+/* TEXT NORMALIZATION */
 
 function normalizeText(text){
  return String(text||"")
@@ -133,33 +131,28 @@ function normalizeText(text){
  .replace(/\s+/g," ");
 }
 
+/* NAME QUESTION DETECTION - FIXED */
+
 function asksName(text){
  let t=normalizeText(text);
 
- const bengali=[
-  /^আমার নাম (কি|কী|বল|বলো|বলেন|মনে|জানো|জানেন)$/,
-  /^আমার নামটা (কি|কী|বল|বলো|মনে)$/,
-  /^আমার নাম কি মনে আছে$/,
-  /^আমার নাম মনে আছে কি$/,
-  /^আমাকে কি নামে ডাকবে$/
- ];
+ return (
+  /আমার\s+নাম\s*(কি|কী|বল|বলো|বলেন|মনে|জানো|জানেন)/.test(t) ||
+  /আমার\s+নামটা\s*(কি|কী|বল|বলো|মনে)/.test(t) ||
+  /আমার\s+নাম\s+কি\s+মনে\s+আছে/.test(t) ||
+  /আমার\s+নাম\s+মনে\s+আছে\s+কি/.test(t) ||
 
- const english=[
-  /^amar nam (ki|kee|bolo|bol|bolen|mone|jano|janen)$/,
-  /^amar naam (ki|kee|bolo|bol|bolen|mone|jano|janen)$/,
-  /^amar name (ki|kee|bolo|bol|mone|jano)$/,
-  /^amar namta (ki|bolo|mone)$/,
-  /^what is my name$/,
-  /^what's my name$/,
-  /^do you remember my name$/,
-  /^do you know my name$/
- ];
+  /\bamar\s+(nam|naam|name)\s*(ta)?\s+(ki|kee|bolo|bol|bolen|mone|jano|janen)\b/i.test(t) ||
 
- return bengali.some(r=>r.test(t))||
-        english.some(r=>r.test(t));
+  /\bamar\s+namta\s+(ki|kee|bolo|mone)\b/i.test(t) ||
+
+  /\bwhat\s+is\s+my\s+name\b/i.test(t) ||
+  /\bwhat's\s+my\s+name\b/i.test(t) ||
+  /\bdo\s+you\s+(remember|know)\s+my\s+name\b/i.test(t)
+ );
 }
 
-/* NAME SAVING */
+/* NAME DETECTION - FIXED */
 
 function detectName(text){
  let value=String(text||"").trim();
@@ -167,12 +160,11 @@ function detectName(text){
  if(asksName(value))return null;
 
  const patterns=[
-  /^আমার\s+নাম\s+হলো\s+(.+)$/i,
-  /^আমার\s+নাম\s+হচ্ছে\s+(.+)$/i,
-  /^আমার\s+নাম\s+(.+)$/i,
-  /^amar\s+(?:naam|nam|name)\s+(?:holo|hocche|hoilo|is)\s+(.+)$/i,
-  /^amar\s+(?:naam|nam|name)\s+(.+)$/i,
-  /^my\s+name\s+is\s+(.+)$/i
+  /(?:^|\s)আমার\s+নাম\s+(?:(?:হলো|হচ্ছে)\s+)?(.+)$/i,
+
+  /(?:^|\b)amar\s+(?:nam|naam|name)\s+(?:(?:holo|hocche|hoilo|is)\s+)?(.+)$/i,
+
+  /(?:^|\b)my\s+name\s+is\s+(.+)$/i
  ];
 
  for(const pattern of patterns){
@@ -189,8 +181,8 @@ function detectName(text){
 
   if(!name||name.length>60)return null;
 
-  /* প্রশ্ন বা নির্দেশকে নাম হিসেবে সংরক্ষণ করবে না */
   if(/^(কি|কী|কেন|কোথায়|কোথায়|বল|বলো|বলেন|জানো|জানেন)$/i.test(name))return null;
+
   if(/^(ki|kee|keno|kothay|bolo|bolen|jano|janen)$/i.test(name))return null;
 
   return name;
@@ -319,6 +311,7 @@ function getText(result){
  if(result?.message?.content){
   const content=result.message.content;
   if(typeof content==="string")return content;
+
   if(Array.isArray(content)){
    return content.map(x=>x.text||"").join("\n");
   }
@@ -338,7 +331,8 @@ async function sendMessage(){
  input.value="";
  addMessage("user",text);
 
- /* নিজের নাম জিজ্ঞেস করলে */
+ /* NAME QUESTION FIRST */
+
  if(asksName(text)){
   const memory=getMemory();
 
@@ -350,7 +344,8 @@ async function sendMessage(){
   return;
  }
 
- /* ব্যবহারকারীর নাম সংরক্ষণ */
+ /* SAVE NAME */
+
  const name=detectName(text);
 
  if(name){
@@ -362,7 +357,8 @@ async function sendMessage(){
   return;
  }
 
- /* প্রতিষ্ঠাতার প্রশ্ন */
+ /* FOUNDER QUESTION */
+
  if(founderQuestion(text)){
   addMessage("ai","Bangladesh AI-এর প্রতিষ্ঠাতা ও নির্মাতা Ekrami Ahmed (Antor)। তিনি ChatGPT-এর সহায়তায় এটি তৈরি করেছেন।");
   return;
@@ -374,6 +370,7 @@ async function sendMessage(){
  try{
 
   /* IMAGE GENERATION */
+
   if(mode==="image"){
    const result=await puter.ai.txt2img(text);
    const div=document.createElement("div");
@@ -391,6 +388,7 @@ async function sendMessage(){
   }
 
   /* IMAGE EDIT */
+
   if(mode==="edit"){
    if(!selectedImage){
     addMessage("ai","আগে একটি ছবি নির্বাচন করো।");
