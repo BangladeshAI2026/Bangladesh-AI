@@ -131,40 +131,50 @@ function normalizeText(text){
  .replace(/\s+/g," ");
 }
 
-/* NAME QUESTION DETECTION - FIXED */
+/* NAME QUESTION DETECTION */
 
 function asksName(text){
- let t=normalizeText(text);
+ const t=normalizeText(text);
 
  return (
-  /আমার\s+নাম\s*(কি|কী|বল|বলো|বলেন|মনে|জানো|জানেন)/.test(t) ||
-  /আমার\s+নামটা\s*(কি|কী|বল|বলো|মনে)/.test(t) ||
-  /আমার\s+নাম\s+কি\s+মনে\s+আছে/.test(t) ||
-  /আমার\s+নাম\s+মনে\s+আছে\s+কি/.test(t) ||
-
-  /\bamar\s+(nam|naam|name)\s*(ta)?\s+(ki|kee|bolo|bol|bolen|mone|jano|janen)\b/i.test(t) ||
-
-  /\bamar\s+namta\s+(ki|kee|bolo|mone)\b/i.test(t) ||
-
+  /আমার\s+নাম(?:টা)?\s*(?:কি|কী)\b/.test(t) ||
+  /আমার\s+নাম\s+মনে\s+আছে/.test(t) ||
+  /আমার\s+নাম\s+বল/.test(t) ||
+  /\bamar\s+(?:nam|naam|name)(?:ta)?\s+(?:ki|kee)\b/i.test(t) ||
+  /\bamar\s+(?:nam|naam|name)\s+mone\s+ache\b/i.test(t) ||
+  /\bamar\s+(?:nam|naam|name)\s+bolo\b/i.test(t) ||
+  /\bbolo\b.*\bamar\s+(?:nam|naam|name)\b/i.test(t) ||
   /\bwhat\s+is\s+my\s+name\b/i.test(t) ||
   /\bwhat's\s+my\s+name\b/i.test(t) ||
-  /\bdo\s+you\s+(remember|know)\s+my\s+name\b/i.test(t)
+  /\bdo\s+you\s+(?:remember|know)\s+my\s+name\b/i.test(t) ||
+  /\bmy\s+name\s*\?/i.test(t)
  );
 }
 
-/* NAME DETECTION - FIXED */
+/* NAME DETECTION */
 
 function detectName(text){
- let value=String(text||"").trim();
+ const value=String(text||"").trim();
 
  if(asksName(value))return null;
 
  const patterns=[
-  /(?:^|\s)আমার\s+নাম\s+(?:(?:হলো|হচ্ছে)\s+)?(.+)$/i,
+  /আমার\s+নাম\s+(?:(?:হলো|হচ্ছে|হইলো)\s+)?(.+)$/i,
+  /\bamar\s+(?:nam|naam|name)\s+(?:(?:holo|hocche|hoilo|is)\s+)?(.+)$/i,
+  /\bmy\s+name\s+is\s+(.+)$/i,
+  /^\s*ami\s+(.+)$/i,
+  /^\s*আমি\s+(.+)$/i
+ ];
 
-  /(?:^|\b)amar\s+(?:nam|naam|name)\s+(?:(?:holo|hocche|hoilo|is)\s+)?(.+)$/i,
-
-  /(?:^|\b)my\s+name\s+is\s+(.+)$/i
+ const invalidFirstWords=[
+  "ki","kee","keno","kothay","kivabe","kirokom",
+  "valo","bhalo","kharap","korbo","kori","achi",
+  "tumi","apni","amake","amar","tomar","tar",
+  "ekhon","aj","kal","na","hobe","jabo","chai",
+  "কী","কি","কেন","কোথায়","কোথায়","কিভাবে",
+  "ভালো","খারাপ","করব","করি","আছি","তুমি",
+  "আপনি","আমাকে","আমার","তোমার","এখন","আজ",
+  "কাল","না","হবে","যাব","চাই"
  ];
 
  for(const pattern of patterns){
@@ -175,11 +185,15 @@ function detectName(text){
 
   name=name
    .replace(/[,.!?;।]+$/g,"")
-   .replace(/\s+(মনে রাখো|মনে রেখো|মনে রাখবেন|মনে রাখবা).*$/,"")
+   .replace(/\s+(মনে রাখো|মনে রেখো|মনে রাখবেন|মনে রাখবা).*$/i,"")
    .replace(/\s+(mone rakho|mone rekho|remember|please|save).*$/i,"")
    .trim();
 
   if(!name||name.length>60)return null;
+
+  const firstWord=name.split(/\s+/)[0].toLowerCase();
+
+  if(invalidFirstWords.includes(firstWord))return null;
 
   if(/^(কি|কী|কেন|কোথায়|কোথায়|বল|বলো|বলেন|জানো|জানেন)$/i.test(name))return null;
 
@@ -331,7 +345,7 @@ async function sendMessage(){
  input.value="";
  addMessage("user",text);
 
- /* NAME QUESTION FIRST */
+ /* CHECK NAME QUESTION FIRST */
 
  if(asksName(text)){
   const memory=getMemory();
@@ -344,13 +358,13 @@ async function sendMessage(){
   return;
  }
 
- /* SAVE NAME */
+ /* SAVE USER NAME */
 
  const name=detectName(text);
 
  if(name){
   if(saveName(name)){
-   addMessage("ai","ঠিক আছে, তোমার নাম "+name+"। আমি ব্যক্তিগত মেমোরিতে মনে রাখলাম।");
+   addMessage("ai","ঠিক আছে! তোমার নাম "+name+"। আমি এটি মনে রাখলাম।");
   }else{
    addMessage("ai","দুঃখিত, নামটি মেমোরিতে সেভ করা যায়নি।");
   }
@@ -369,8 +383,6 @@ async function sendMessage(){
 
  try{
 
-  /* IMAGE GENERATION */
-
   if(mode==="image"){
    const result=await puter.ai.txt2img(text);
    const div=document.createElement("div");
@@ -386,8 +398,6 @@ async function sendMessage(){
    document.getElementById("chat").appendChild(div);
    return;
   }
-
-  /* IMAGE EDIT */
 
   if(mode==="edit"){
    if(!selectedImage){
