@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bangladesh AI Test</title>
+</head>
+
+<body style="background:#101820;color:white;padding:20px;font-family:sans-serif">
+
+<h2>Bangladesh AI Backend Test</h2>
+
+<input id="message" value="বাংলাদেশের রাজধানী কোথায়?"
+style="width:90%;padding:12px">
+
+<br><br>
+
+<button onclick="testAI()" style="padding:12px 25px">
+AI পরীক্ষা করুন
+</button>
+
+<p id="result">এখানে উত্তর আসবে</p>
+
+<script>
+async function testAI(){
+  const result=document.getElementById("result");
+  result.innerText="উত্তর তৈরি হচ্ছে...";
+
+  try{
+    const response=await fetch(
+      "https://bangladesh-ai-backend.mdantor4951.workers.dev/api/chat",
+      {
+        method:"POST",
+        headers:{
+          "Content-Type":"application/json"
+        },
+        body:JSON.stringify({
+          message:document.getElementById("message").value
+        })
+      }
+    );
+
+    const data=await response.json();
+
+    result.innerText=data.reply || JSON.stringify(data);
+
+  }catch(error){
+    result.innerText="Error: "+error.message;
+  }
+}
+</script>
+
+</body>
+</html>
