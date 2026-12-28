@@ -1,4 +1,4 @@
-const corsHeaders = {
+ar const corsHeaders = {
   "Access-Control-Allow-Origin": "https://bangladeshai2026.github.io",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type"
@@ -22,7 +22,7 @@ export default {
 
     const url = new URL(request.url);
 
-    if (url.pathname === "/" && request.method === "GET") {
+    if (request.method === "GET" && url.pathname === "/") {
       return json({
         status: "online",
         app: "Bangladesh AI",
@@ -30,7 +30,7 @@ export default {
       });
     }
 
-    if (url.pathname !== "/api/chat" || request.method !== "POST") {
+    if (request.method !== "POST" || url.pathname !== "/api/chat") {
       return json({ error: "Not found" }, 404);
     }
 
@@ -40,16 +40,25 @@ export default {
 
     try {
       const body = await request.json();
+
       const messages = Array.isArray(body.messages)
         ? body.messages
-        : [{ role: "user", content: String(body.message || "") }];
+        : [{
+            role: "user",
+            content: String(body.message || "")
+          }];
 
       const safeMessages = messages
         .filter(m =>
+          m &&
           ["user", "assistant"].includes(m.role) &&
           typeof m.content === "string"
         )
-        .slice(-12);
+        .slice(-12)
+        .map(m => ({
+          role: m.role,
+          content: m.content.slice(0, 12000)
+        }));
 
       if (!safeMessages.length) {
         return json({ error: "Please send a message" }, 400);
@@ -62,27 +71,34 @@ export default {
             {
               role: "system",
               content:
-                "You are Bangladesh AI, a helpful Bangla-first assistant. " +
-                "Answer clearly and accurately. " +
-                "If asked who created Bangladesh AI, say: " +
-                "Bangladesh AI-এর প্রতিষ্ঠাতা ও নির্মাতা Ekrami Ahmed (Antor)।"
+                "You are Bangladesh AI, a helpful Bangla-first AI assistant. " +
+                "Answer clearly, accurately and politely. " +
+                "Use Bengali when the user speaks Bengali. " +
+                "If asked who created Bangladesh AI, say exactly: " +
+                "Bangladesh AI-এর প্রতিষ্ঠাতা ও নির্মাতা Ekrami Ahmed (Antor)। " +
+                "Do not mention the founder unless asked."
             },
             ...safeMessages
-          ]
+          ],
+          chat_template_kwargs: {
+            enable_thinking: false
+          }
         }
       );
 
       const answer =
         result?.choices?.[0]?.message?.content ||
         result?.response ||
-        result?.output ||
         "";
 
       if (!answer) {
-        return json({ error: "AI returned an empty answer" }, 502);
+        return json({
+          error: "AI returned an empty answer"
+        }, 502);
       }
 
       return json({ reply: answer });
+
     } catch (error) {
       return json({
         error: "AI request failed",
