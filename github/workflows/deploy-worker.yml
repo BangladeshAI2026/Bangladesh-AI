@@ -1,0 +1,22 @@
+name: Deploy Bangladesh AI Worker
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - worker.js
+      - .github/workflows/deploy-worker.yml
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: 014478c2f0d02d34594402aafb42a23c
+          command: deploy worker.js --name bangladesh-ai-backend
