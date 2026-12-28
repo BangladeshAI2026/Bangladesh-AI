@@ -19,7 +19,7 @@ jobs:
 
       - name: Configure Worker
         run: |
-          printf 'name = "bangladesh-ai-backend"\nmain = "worker.js"\ncompatibility_date = "2026-12-29"\n\n[ai]\nbinding = "AI"\n' > wrangler.toml
+          printf 'name = "bangladesh-ai-backend"\nmain = "worker.js"\ncompatibility_date = "2026-12-28"\n\n[ai]\nbinding = "AI"\n' > wrangler.toml
 
       - name: Deploy Worker
         env:
