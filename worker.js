@@ -1,4 +1,4 @@
-ar const corsHeaders = {
+const corsHeaders = {
   "Access-Control-Allow-Origin": "https://bangladeshai2026.github.io",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type"
@@ -35,7 +35,9 @@ export default {
     }
 
     if (!env.AI) {
-      return json({ error: "Workers AI binding is missing" }, 503);
+      return json({
+        error: "Workers AI binding is missing"
+      }, 503);
     }
 
     try {
@@ -61,7 +63,9 @@ export default {
         }));
 
       if (!safeMessages.length) {
-        return json({ error: "Please send a message" }, 400);
+        return json({
+          error: "Please send a message"
+        }, 400);
       }
 
       const result = await env.AI.run(
