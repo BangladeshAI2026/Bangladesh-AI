@@ -26,9 +26,7 @@ function response(data, status = 200) {
 
 function getToken(request) {
   const auth = request.headers.get("Authorization") || "";
-  return auth.startsWith("Bearer ")
-    ? auth.slice(7)
-    : null;
+  return auth.startsWith("Bearer ") ? auth.slice(7) : null;
 }
 
 async function hash(value) {
@@ -40,31 +38,45 @@ async function hash(value) {
     .join("");
 }
 
+// UPDATED PASSWORD HASH
 async function passwordHash(password, salt) {
-  const encoder = new TextEncoder();
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(String(password)),
+      { name: "PBKDF2" },
+      false,
+      ["deriveBits"]
+    );
 
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(password),
-    "PBKDF2",
-    false,
-    ["deriveBits"]
-  );
+    const bits = await crypto.subtle.deriveBits(
+      {
+        name: "PBKDF2",
+        salt: new TextEncoder().encode(String(salt)),
+        iterations: 100000,
+        hash: "SHA-256"
+      },
+      key,
+      256
+    );
 
-  const bits = await crypto.subtle.deriveBits(
-    {
-      name: "PBKDF2",
-      salt: encoder.encode(salt),
-      iterations: 210000,
-      hash: "SHA-256"
-    },
-    key,
-    256
-  );
+    return [...new Uint8Array(bits)]
+      .map(b => b.toString(16).padStart(2, "0"))
+      .join("");
 
-  return [...new Uint8Array(bits)]
-    .map(b => b.toString(16).padStart(2, "0"))
-    .join("");
+  } catch (error) {
+    console.error(
+      "PASSWORD_HASH_DIAGNOSTIC:",
+      error?.name,
+      error?.message
+    );
+
+    throw new Error(
+      "PASSWORD_HASH_FAILED: " +
+      String(error?.name) + ": " +
+      String(error?.message)
+    );
+  }
 }
 
 function sameHash(a, b) {
@@ -88,10 +100,7 @@ async function rateLimit(request, env) {
     )
   `).run();
 
-  const ip =
-    request.headers.get("CF-Connecting-IP") ||
-    "unknown";
-
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   const key = await hash(ip);
   const now = Date.now();
   const window = 15 * 60 * 1000;
@@ -121,8 +130,7 @@ async function rateLimit(request, env) {
 }
 
 async function createSession(env, user) {
-  const token =
-    crypto.randomUUID() + crypto.randomUUID();
+  const token = crypto.randomUUID() + crypto.randomUUID();
 
   await env.DB.prepare(`
     INSERT INTO sessions
@@ -207,7 +215,7 @@ async function handle(request, env) {
   const method = request.method;
 
   if (method === "OPTIONS") {
-    return new Response(null,{
+    return new Response(null, {
       status: 204,
       headers: headers()
     });
@@ -224,7 +232,7 @@ async function handle(request, env) {
   if (!env.DB || !env.AI) {
     return response({
       error: "DB অথবা AI binding পাওয়া যায়নি"
-    },500);
+    }, 500);
   }
 
   // EMAIL SIGNUP AND LOGIN
@@ -236,15 +244,13 @@ async function handle(request, env) {
     path === "/api/auth/login"
   ) {
     if (method !== "POST") {
-      return response({
-        error: "Method not allowed"
-      },405);
+      return response({ error: "Method not allowed" }, 405);
     }
 
-    if (!(await rateLimit(request,env))) {
+    if (!(await rateLimit(request, env))) {
       return response({
         error: "অনেকবার চেষ্টা করেছেন। ১৫ মিনিট পরে আবার চেষ্টা করুন।"
-      },429);
+      }, 429);
     }
 
     const body = await request.json();
@@ -259,18 +265,13 @@ async function handle(request, env) {
       email.length > 254 ||
       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
     ) {
-      return response({
-        error: "সঠিক Email দিন"
-      },400);
+      return response({ error: "সঠিক Email দিন" }, 400);
     }
 
-    if (
-      password.length < 12 ||
-      password.length > 128
-    ) {
+    if (password.length < 12 || password.length > 128) {
       return response({
         error: "Password 12 থেকে 128 অক্ষরের হতে হবে"
-      },400);
+      }, 400);
     }
 
     const existing = await env.DB.prepare(`
@@ -282,13 +283,11 @@ async function handle(request, env) {
       if (existing) {
         return response({
           error: "এই Email দিয়ে account আছে"
-        },409);
+        }, 409);
       }
 
       const salt = crypto.randomUUID();
-      const digest = await passwordHash(
-        password,salt
-      );
+      const digest = await passwordHash(password, salt);
 
       const user = {
         id: crypto.randomUUID(),
@@ -307,56 +306,51 @@ async function handle(request, env) {
           user.name,
           salt + ":" + digest
         ).run();
-      } catch {
+      } catch (error) {
+        console.error("SIGNUP_DATABASE_ERROR:", error);
         return response({
           error: "Account তৈরি করা যায়নি"
-        },409);
+        }, 409);
       }
 
-      return await createSession(env,user);
+      return await createSession(env, user);
     }
 
     if (!existing || !existing.password_hash) {
       return response({
         error: "Email অথবা Password ভুল"
-      },401);
+      }, 401);
     }
 
-    const [salt,stored] =
-      existing.password_hash.split(":");
+    const [salt, stored] = existing.password_hash.split(":");
 
     if (!salt || !stored) {
       return response({
         error: "Email অথবা Password ভুল"
-      },401);
+      }, 401);
     }
 
-    const entered = await passwordHash(
-      password,salt
-    );
+    const entered = await passwordHash(password, salt);
 
-    if (!sameHash(entered,stored)) {
+    if (!sameHash(entered, stored)) {
       return response({
         error: "Email অথবা Password ভুল"
-      },401);
+      }, 401);
     }
 
-    return await createSession(env,existing);
+    return await createSession(env, existing);
   }
 
   // GOOGLE LOGIN
 
   if (
-    (path === "/api/auth/google" ||
-     path === "/v1/auth/google") &&
+    (path === "/api/auth/google" || path === "/v1/auth/google") &&
     method === "POST"
   ) {
     const body = await request.json();
 
     if (!body.credential) {
-      return response({
-        error: "Google credential missing"
-      },400);
+      return response({ error: "Google credential missing" }, 400);
     }
 
     const verify = await fetch(
@@ -365,9 +359,7 @@ async function handle(request, env) {
     );
 
     if (!verify.ok) {
-      return response({
-        error: "Invalid Google login"
-      },401);
+      return response({ error: "Invalid Google login" }, 401);
     }
 
     const google = await verify.json();
@@ -378,9 +370,7 @@ async function handle(request, env) {
       !google.sub ||
       !google.email
     ) {
-      return response({
-        error: "Google verification failed"
-      },401);
+      return response({ error: "Google verification failed" }, 401);
     }
 
     const email = google.email.toLowerCase();
@@ -392,7 +382,7 @@ async function handle(request, env) {
     if (existing && existing.id !== google.sub) {
       return response({
         error: "এই Email অন্য account-এ ব্যবহার হয়েছে"
-      },409);
+      }, 409);
     }
 
     const user = {
@@ -407,34 +397,28 @@ async function handle(request, env) {
       ON CONFLICT(id) DO UPDATE SET
       email=excluded.email,
       name=excluded.name
-    `).bind(
-      user.id,
-      user.email,
-      user.name
-    ).run();
+    `).bind(user.id, user.email, user.name).run();
 
-    return await createSession(env,user);
+    return await createSession(env, user);
   }
 
   // CURRENT USER
 
   if (
-    (path === "/api/auth/me" ||
-     path === "/v1/auth/me") &&
+    (path === "/api/auth/me" || path === "/v1/auth/me") &&
     method === "GET"
   ) {
-    const user = await getUser(request,env);
+    const user = await getUser(request, env);
 
     return user
-      ? response({success:true,user})
-      : response({error:"Not logged in"},401);
+      ? response({ success: true, user })
+      : response({ error: "Not logged in" }, 401);
   }
 
   // LOGOUT
 
   if (
-    (path === "/api/auth/logout" ||
-     path === "/v1/auth/logout") &&
+    (path === "/api/auth/logout" || path === "/v1/auth/logout") &&
     method === "POST"
   ) {
     const token = getToken(request);
@@ -446,22 +430,21 @@ async function handle(request, env) {
     }
 
     return response({
-      success:true,
-      message:"Logout হয়েছে"
+      success: true,
+      message: "Logout হয়েছে"
     });
   }
 
   // MEMORY GET
 
   if (
-    (path === "/api/memory" ||
-     path === "/v1/memory") &&
+    (path === "/api/memory" || path === "/v1/memory") &&
     method === "GET"
   ) {
-    const user = await getUser(request,env);
+    const user = await getUser(request, env);
 
     if (!user) {
-      return response({error:"Login required"},401);
+      return response({ error: "Login required" }, 401);
     }
 
     const result = await env.DB.prepare(`
@@ -471,31 +454,27 @@ async function handle(request, env) {
     `).bind(user.id).all();
 
     return response({
-      success:true,
-      memories:result.results || []
+      success: true,
+      memories: result.results || []
     });
   }
 
   // MEMORY SAVE
 
   if (
-    (path === "/api/memory" ||
-     path === "/v1/memory") &&
+    (path === "/api/memory" || path === "/v1/memory") &&
     method === "POST"
   ) {
-    const user = await getUser(request,env);
+    const user = await getUser(request, env);
 
     if (!user) {
-      return response({error:"Login required"},401);
+      return response({ error: "Login required" }, 401);
     }
 
     const body = await request.json();
 
-    if (!body.key ||
-        typeof body.value !== "string") {
-      return response({
-        error:"key and value required"
-      },400);
+    if (!body.key || typeof body.value !== "string") {
+      return response({ error: "key and value required" }, 400);
     }
 
     await env.DB.prepare(`
@@ -508,27 +487,26 @@ async function handle(request, env) {
       updated_at=CURRENT_TIMESTAMP
     `).bind(
       user.id,
-      String(body.key).slice(0,200),
-      body.value.slice(0,5000)
+      String(body.key).slice(0, 200),
+      body.value.slice(0, 5000)
     ).run();
 
     return response({
-      success:true,
-      message:"Memory saved"
+      success: true,
+      message: "Memory saved"
     });
   }
 
   // MEMORY DELETE
 
   if (
-    (path === "/api/memory" ||
-     path === "/v1/memory") &&
+    (path === "/api/memory" || path === "/v1/memory") &&
     method === "DELETE"
   ) {
-    const user = await getUser(request,env);
+    const user = await getUser(request, env);
 
     if (!user) {
-      return response({error:"Login required"},401);
+      return response({ error: "Login required" }, 401);
     }
 
     const body = await request.json();
@@ -537,7 +515,7 @@ async function handle(request, env) {
       await env.DB.prepare(`
         DELETE FROM memories
         WHERE user_id=? AND memory_key=?
-      `).bind(user.id,body.key).run();
+      `).bind(user.id, body.key).run();
     } else {
       await env.DB.prepare(`
         DELETE FROM memories WHERE user_id=?
@@ -545,26 +523,21 @@ async function handle(request, env) {
     }
 
     return response({
-      success:true,
-      message:"Memory deleted"
+      success: true,
+      message: "Memory deleted"
     });
   }
 
   if (method !== "POST") {
-    return response({
-      error:"Endpoint not found"
-    },404);
+    return response({ error: "Endpoint not found" }, 404);
   }
 
   const body = await request.json();
 
   // AI CHAT
 
-  if (
-    path === "/api/chat" ||
-    path === "/v1/chat"
-  ) {
-    const user = await getUser(request,env);
+  if (path === "/api/chat" || path === "/v1/chat") {
+    const user = await getUser(request, env);
     let memory = "";
 
     if (user) {
@@ -581,16 +554,14 @@ async function handle(request, env) {
     const history = Array.isArray(body.history)
       ? body.history.slice(-12)
         .map(m =>
-          `${m.role === "assistant" ? "AI" : "User"}: ${String(m.content || "").slice(0,3000)}`
+          `${m.role === "assistant" ? "AI" : "User"}: ${String(m.content || "").slice(0, 3000)}`
         ).join("\n")
       : "";
 
     const prompt = body.message || body.prompt || "";
 
     if (!String(prompt).trim()) {
-      return response({
-        error:"Message is empty"
-      },400);
+      return response({ error: "Message is empty" }, 400);
     }
 
     const answer = await askAI(
@@ -600,12 +571,12 @@ async function handle(request, env) {
     );
 
     return response({
-      success:true,
+      success: true,
       answer,
-      reply:answer,
-      user:user ? {
-        name:user.name,
-        email:user.email
+      reply: answer,
+      user: user ? {
+        name: user.name,
+        email: user.email
       } : null
     });
   }
@@ -624,7 +595,7 @@ async function handle(request, env) {
 সহজভাবে ধাপে ধাপে বুঝিয়ে দাও।`
     );
 
-    return response({success:true,answer});
+    return response({ success: true, answer });
   }
 
   // CODING ASSISTANT
@@ -637,29 +608,27 @@ async function handle(request, env) {
       "Bug ও নিরাপত্তা সমস্যা বুঝিয়ে দাও।"
     );
 
-    return response({success:true,answer});
+    return response({ success: true, answer });
   }
 
   // AI AGENT PLANNING
 
   if (path === "/v1/agents/run") {
     if (body.requireConfirmation !== true) {
-      return response({
-        error:"Confirmation প্রয়োজন"
-      },400);
+      return response({ error: "Confirmation প্রয়োজন" }, 400);
     }
 
     const answer = await askAI(
       env,
       `কাজ: ${body.task}
-ইতিহাস: ${JSON.stringify(body.history || []).slice(0,8000)}`,
+ইতিহাস: ${JSON.stringify(body.history || []).slice(0, 8000)}`,
       "শুধু পরিকল্পনা দাও। বাইরের কোনো action execute করো না।"
     );
 
     return response({
-      success:true,
+      success: true,
       answer,
-      actionsExecuted:false
+      actionsExecuted: false
     });
   }
 
@@ -669,15 +638,11 @@ async function handle(request, env) {
     const content = String(body.text || "");
 
     if (!content) {
-      return response({
-        error:"Document text পাওয়া যায়নি"
-      },400);
+      return response({ error: "Document text পাওয়া যায়নি" }, 400);
     }
 
     if (content.length > 30000) {
-      return response({
-        error:"ছোট অংশে ভাগ করে পাঠান"
-      },413);
+      return response({ error: "ছোট অংশে ভাগ করে পাঠান" }, 413);
     }
 
     const answer = await askAI(
@@ -689,39 +654,32 @@ ${content}`,
       "ডকুমেন্টে যা নেই তা বানিয়ে বলবে না।"
     );
 
-    return response({success:true,answer});
+    return response({ success: true, answer });
   }
 
   // INTERNET SEARCH
 
   if (path === "/v1/research") {
     return response({
-      error:"Live Search API এখনো যুক্ত হয়নি"
-    },501);
+      error: "Live Search API এখনো যুক্ত হয়নি"
+    }, 501);
   }
 
   // IMAGE GENERATION
 
   if (path === "/v1/images/generate") {
     if (!body.prompt) {
-      return response({
-        error:"ছবি তৈরির prompt দিন"
-      },400);
+      return response({ error: "ছবি তৈরির prompt দিন" }, 400);
     }
 
-    const result = await env.AI.run(
-      IMAGE_MODEL,
-      {
-        prompt:String(body.prompt).slice(0,2000)
-      }
-    );
+    const result = await env.AI.run(IMAGE_MODEL, {
+      prompt: String(body.prompt).slice(0, 2000)
+    });
 
     const bytes = result.image || result;
 
     if (!(bytes instanceof Uint8Array)) {
-      return response({
-        error:"Image response পাওয়া যায়নি"
-      },502);
+      return response({ error: "Image response পাওয়া যায়নি" }, 502);
     }
 
     let binary = "";
@@ -731,9 +689,9 @@ ${content}`,
     }
 
     return response({
-      success:true,
-      imageUrl:"data:image/png;base64," + btoa(binary),
-      answer:"ছবি তৈরি হয়েছে"
+      success: true,
+      imageUrl: "data:image/png;base64," + btoa(binary),
+      answer: "ছবি তৈরি হয়েছে"
     });
   }
 
@@ -741,42 +699,36 @@ ${content}`,
 
   if (path === "/v1/images/understand") {
     if (!body.image) {
-      return response({
-        error:"ছবি পাওয়া যায়নি"
-      },400);
+      return response({ error: "ছবি পাওয়া যায়নি" }, 400);
     }
 
-    const raw = String(body.image)
-      .replace(/^data:[^,]*,/,"");
+    const raw = String(body.image).replace(/^data:[^,]*,/, "");
 
     const bytes = Uint8Array.from(
       atob(raw),
       c => c.charCodeAt(0)
     );
 
-    const result = await env.AI.run(
-      VISION_MODEL,
-      {
-        messages:[{
-          role:"user",
-          content:[
-            {
-              type:"text",
-              text:String(body.prompt || "ছবিটি বর্ণনা করো")
-            },
-            {
-              type:"image",
-              image:[...bytes]
-            }
-          ]
-        }],
-        max_tokens:900
-      }
-    );
+    const result = await env.AI.run(VISION_MODEL, {
+      messages: [{
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: String(body.prompt || "ছবিটি বর্ণনা করো")
+          },
+          {
+            type: "image",
+            image: [...bytes]
+          }
+        ]
+      }],
+      max_tokens: 900
+    });
 
     return response({
-      success:true,
-      answer:textOf(result)
+      success: true,
+      answer: textOf(result)
     });
   }
 
@@ -784,16 +736,16 @@ ${content}`,
 
   if (path === "/v1/images/edit") {
     return response({
-      error:"Image Edit API এখনো যুক্ত হয়নি"
-    },501);
+      error: "Image Edit API এখনো যুক্ত হয়নি"
+    }, 501);
   }
 
   // VIDEO AI
 
   if (path === "/v1/media/summarize") {
     return response({
-      error:"Video processing service এখনো যুক্ত হয়নি"
-    },501);
+      error: "Video processing service এখনো যুক্ত হয়নি"
+    }, 501);
   }
 
   // VOICE
@@ -801,33 +753,40 @@ ${content}`,
   if (path === "/v1/voice/transcribe") {
     if (body.text) {
       return response({
-        success:true,
-        text:String(body.text),
-        answer:String(body.text)
+        success: true,
+        text: String(body.text),
+        answer: String(body.text)
       });
     }
 
     return response({
-      error:"Audio transcription API এখনো যুক্ত হয়নি"
-    },501);
+      error: "Audio transcription API এখনো যুক্ত হয়নি"
+    }, 501);
   }
 
   return response({
-    error:"Endpoint not found",
+    error: "Endpoint not found",
     path
-  },404);
+  }, 404);
 }
 
 export default {
-  async fetch(request,env) {
+  async fetch(request, env) {
     try {
-      return await handle(request,env);
+      return await handle(request, env);
     } catch (error) {
-      console.error(error);
+      console.error(
+        "WORKER_ERROR:",
+        error?.name,
+        error?.message,
+        error?.stack
+      );
 
       return response({
-        error:"Server error"
-      },500);
+        error: "Server error",
+        detail: String(error?.message || error),
+        name: String(error?.name || "Error")
+      }, 500);
     }
   }
 };
