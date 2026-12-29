@@ -9,3 +9,10 @@ binding = "AI"
 binding = "DB"
 database_name = "bangladesh-ai-memory"
 database_id = "d56c0263-534e-470b-97f5-26c4c8123181"
+
+[observability]
+enabled = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
