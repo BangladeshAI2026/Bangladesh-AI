@@ -1,5 +1,5 @@
-// Bangladesh AI — Cloudflare Worker API
-// Required bindings: AI (Workers AI), DB (D1)
+// Bangladesh AI — Cloudflare Worker
+// Bindings: AI, DB
 
 const GOOGLE_CLIENT_ID = "980156306366-eu19st1m3o8950jjmtt8mgu2eal0uv5i.apps.googleusercontent.com";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -26,32 +26,141 @@ function response(data, status = 200) {
 
 function getToken(request) {
   const auth = request.headers.get("Authorization") || "";
-  return auth.startsWith("Bearer ") ? auth.slice(7) : null;
+  return auth.startsWith("Bearer ")
+    ? auth.slice(7)
+    : null;
 }
 
 async function hash(value) {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
+
   return [...new Uint8Array(digest)]
     .map(b => b.toString(16).padStart(2, "0"))
     .join("");
 }
 
+async function passwordHash(password, salt) {
+  const encoder = new TextEncoder();
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: encoder.encode(salt),
+      iterations: 210000,
+      hash: "SHA-256"
+    },
+    key,
+    256
+  );
+
+  return [...new Uint8Array(bits)]
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function sameHash(a, b) {
+  if (a.length !== b.length) return false;
+
+  let diff = 0;
+
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+
+  return diff === 0;
+}
+
+async function rateLimit(request, env) {
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS auth_limits (
+      key TEXT PRIMARY KEY,
+      attempts INTEGER NOT NULL,
+      started INTEGER NOT NULL
+    )
+  `).run();
+
+  const ip =
+    request.headers.get("CF-Connecting-IP") ||
+    "unknown";
+
+  const key = await hash(ip);
+  const now = Date.now();
+  const window = 15 * 60 * 1000;
+
+  const result = await env.DB.prepare(`
+    INSERT INTO auth_limits (key,attempts,started)
+    VALUES (?,1,?)
+    ON CONFLICT(key) DO UPDATE SET
+      attempts = CASE
+        WHEN started < ? THEN 1
+        ELSE attempts + 1
+      END,
+      started = CASE
+        WHEN started < ? THEN ?
+        ELSE started
+      END
+    RETURNING attempts
+  `).bind(
+    key,
+    now,
+    now - window,
+    now - window,
+    now
+  ).first();
+
+  return result.attempts <= 10;
+}
+
+async function createSession(env, user) {
+  const token =
+    crypto.randomUUID() + crypto.randomUUID();
+
+  await env.DB.prepare(`
+    INSERT INTO sessions
+    (token_hash,user_id,expires_at)
+    VALUES (?,?,datetime('now','+30 days'))
+  `).bind(
+    await hash(token),
+    user.id
+  ).run();
+
+  return response({
+    success: true,
+    token,
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name
+    }
+  });
+}
+
 async function getUser(request, env) {
   const token = getToken(request);
+
   if (!token || !env.DB) return null;
 
-  const tokenHash = await hash(token);
-
-  const session = await env.DB.prepare(
-    "SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > datetime('now')"
-  ).bind(tokenHash).first();
+  const session = await env.DB.prepare(`
+    SELECT user_id FROM sessions
+    WHERE token_hash=?
+    AND expires_at>datetime('now')
+  `).bind(await hash(token)).first();
 
   if (!session) return null;
 
-  return await env.DB.prepare(
-    "SELECT id, email, name FROM users WHERE id = ?"
-  ).bind(session.user_id).first();
+  return await env.DB.prepare(`
+    SELECT id,email,name FROM users
+    WHERE id=?
+  `).bind(session.user_id).first();
 }
 
 function textOf(result) {
@@ -62,26 +171,28 @@ function textOf(result) {
     "দুঃখিত, উত্তর তৈরি করা যায়নি।";
 }
 
-async function askAI(env, prompt, systemExtra = "") {
+async function askAI(env, prompt, extra = "") {
   if (!env.AI) {
-    throw new Error("Workers AI binding (AI) পাওয়া যায়নি");
+    throw new Error("Workers AI binding পাওয়া যায়নি");
   }
 
   const result = await env.AI.run(MODEL, {
     messages: [
       {
         role: "system",
-        content: `তুমি Bangladesh AI, বাংলাদেশের মানুষের সহায়ক AI।
-প্রথমে সহজ বাংলায় উত্তর দেবে।
-ব্যবহারকারী ইংরেজি চাইলে ইংরেজিতে দেবে।
+        content: `তুমি Bangladesh AI।
+বাংলাদেশের মানুষের সহায়ক AI।
+সহজ বাংলায় উত্তর দেবে।
+ইংরেজি চাইলে ইংরেজিতে উত্তর দেবে।
 নিজেকে ChatGPT বলবে না।
-প্রতিষ্ঠাতা সম্পর্কে জিজ্ঞেস করলে বলবে: Ekrami Ahmed (Antor)।
+প্রতিষ্ঠাতা সম্পর্কে জানতে চাইলে বলবে:
+Ekrami Ahmed (Antor)।
 নিজে থেকে প্রতিষ্ঠাতার নাম বলবে না।
-${systemExtra}`
+${extra}`
       },
       {
         role: "user",
-        content: String(prompt || "").slice(0, 30000)
+        content: String(prompt || "").slice(0,30000)
       }
     ],
     max_tokens: 1400
@@ -96,7 +207,7 @@ async function handle(request, env) {
   const method = request.method;
 
   if (method === "OPTIONS") {
-    return new Response(null, {
+    return new Response(null,{
       status: 204,
       headers: headers()
     });
@@ -112,16 +223,140 @@ async function handle(request, env) {
 
   if (!env.DB || !env.AI) {
     return response({
-      error: "Database (DB) অথবা Workers AI (AI) binding নেই"
-    }, 500);
+      error: "DB অথবা AI binding পাওয়া যায়নি"
+    },500);
+  }
+
+  // EMAIL SIGNUP AND LOGIN
+
+  if (
+    path === "/v1/auth/signup" ||
+    path === "/v1/auth/login" ||
+    path === "/api/auth/signup" ||
+    path === "/api/auth/login"
+  ) {
+    if (method !== "POST") {
+      return response({
+        error: "Method not allowed"
+      },405);
+    }
+
+    if (!(await rateLimit(request,env))) {
+      return response({
+        error: "অনেকবার চেষ্টা করেছেন। ১৫ মিনিট পরে আবার চেষ্টা করুন।"
+      },429);
+    }
+
+    const body = await request.json();
+
+    const email = String(body.email || "")
+      .trim()
+      .toLowerCase();
+
+    const password = String(body.password || "");
+
+    if (
+      email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    ) {
+      return response({
+        error: "সঠিক Email দিন"
+      },400);
+    }
+
+    if (
+      password.length < 12 ||
+      password.length > 128
+    ) {
+      return response({
+        error: "Password 12 থেকে 128 অক্ষরের হতে হবে"
+      },400);
+    }
+
+    const existing = await env.DB.prepare(`
+      SELECT id,email,name,password_hash
+      FROM users WHERE email=?
+    `).bind(email).first();
+
+    if (path.endsWith("/signup")) {
+      if (existing) {
+        return response({
+          error: "এই Email দিয়ে account আছে"
+        },409);
+      }
+
+      const salt = crypto.randomUUID();
+      const digest = await passwordHash(
+        password,salt
+      );
+
+      const user = {
+        id: crypto.randomUUID(),
+        email,
+        name: email.split("@")[0]
+      };
+
+      try {
+        await env.DB.prepare(`
+          INSERT INTO users
+          (id,email,name,password_hash)
+          VALUES (?,?,?,?)
+        `).bind(
+          user.id,
+          user.email,
+          user.name,
+          salt + ":" + digest
+        ).run();
+      } catch {
+        return response({
+          error: "Account তৈরি করা যায়নি"
+        },409);
+      }
+
+      return await createSession(env,user);
+    }
+
+    if (!existing || !existing.password_hash) {
+      return response({
+        error: "Email অথবা Password ভুল"
+      },401);
+    }
+
+    const [salt,stored] =
+      existing.password_hash.split(":");
+
+    if (!salt || !stored) {
+      return response({
+        error: "Email অথবা Password ভুল"
+      },401);
+    }
+
+    const entered = await passwordHash(
+      password,salt
+    );
+
+    if (!sameHash(entered,stored)) {
+      return response({
+        error: "Email অথবা Password ভুল"
+      },401);
+    }
+
+    return await createSession(env,existing);
   }
 
   // GOOGLE LOGIN
-  if (path === "/api/auth/google" && method === "POST") {
+
+  if (
+    (path === "/api/auth/google" ||
+     path === "/v1/auth/google") &&
+    method === "POST"
+  ) {
     const body = await request.json();
 
     if (!body.credential) {
-      return response({ error: "Google credential missing" }, 400);
+      return response({
+        error: "Google credential missing"
+      },400);
     }
 
     const verify = await fetch(
@@ -130,410 +365,469 @@ async function handle(request, env) {
     );
 
     if (!verify.ok) {
-      return response({ error: "Invalid Google login" }, 401);
+      return response({
+        error: "Invalid Google login"
+      },401);
     }
 
     const google = await verify.json();
 
     if (
       google.aud !== GOOGLE_CLIENT_ID ||
-      google.email_verified !== "true" ||
+      String(google.email_verified) !== "true" ||
       !google.sub ||
       !google.email
     ) {
       return response({
-        error: "Google account verification failed"
-      }, 401);
+        error: "Google verification failed"
+      },401);
     }
 
-    const userId = google.sub;
-    const name = google.name || google.email;
+    const email = google.email.toLowerCase();
 
-    await env.DB.prepare(
-      "INSERT INTO users (id,email,name) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email,name=excluded.name"
-    ).bind(userId, google.email, name).run();
+    const existing = await env.DB.prepare(
+      "SELECT id FROM users WHERE email=?"
+    ).bind(email).first();
 
-    const token = crypto.randomUUID() + crypto.randomUUID();
+    if (existing && existing.id !== google.sub) {
+      return response({
+        error: "এই Email অন্য account-এ ব্যবহার হয়েছে"
+      },409);
+    }
 
-    await env.DB.prepare(
-      "INSERT INTO sessions (token_hash,user_id,expires_at) VALUES (?,?,datetime('now','+30 days'))"
-    ).bind(await hash(token), userId).run();
+    const user = {
+      id: google.sub,
+      email,
+      name: google.name || email
+    };
 
-    return response({
-      success: true,
-      token,
-      user: {
-        id: userId,
-        email: google.email,
-        name
-      }
-    });
+    await env.DB.prepare(`
+      INSERT INTO users (id,email,name)
+      VALUES (?,?,?)
+      ON CONFLICT(id) DO UPDATE SET
+      email=excluded.email,
+      name=excluded.name
+    `).bind(
+      user.id,
+      user.email,
+      user.name
+    ).run();
+
+    return await createSession(env,user);
   }
 
-  // AUTH ME
+  // CURRENT USER
+
   if (
-    (path === "/api/auth/me" || path === "/v1/auth/me") &&
+    (path === "/api/auth/me" ||
+     path === "/v1/auth/me") &&
     method === "GET"
   ) {
-    const user = await getUser(request, env);
+    const user = await getUser(request,env);
 
     return user
-      ? response({ success: true, user })
-      : response({ error: "Not logged in" }, 401);
+      ? response({success:true,user})
+      : response({error:"Not logged in"},401);
   }
 
   // LOGOUT
+
   if (
-    (path === "/api/auth/logout" || path === "/v1/auth/logout") &&
+    (path === "/api/auth/logout" ||
+     path === "/v1/auth/logout") &&
     method === "POST"
   ) {
     const token = getToken(request);
 
     if (token) {
       await env.DB.prepare(
-        "DELETE FROM sessions WHERE token_hash = ?"
+        "DELETE FROM sessions WHERE token_hash=?"
       ).bind(await hash(token)).run();
     }
 
     return response({
-      success: true,
-      message: "Logout হয়েছে"
+      success:true,
+      message:"Logout হয়েছে"
     });
   }
 
-  // EMAIL PASSWORD AUTH NOT YET ENABLED
-  if (
-    path === "/v1/auth/signup" ||
-    path === "/v1/auth/login"
-  ) {
-    return response({
-      error: "Email/password account চালু করতে নিরাপদ password database migration প্রয়োজন।"
-    }, 501);
-  }
-
   // MEMORY GET
-  if (path === "/api/memory" && method === "GET") {
-    const user = await getUser(request, env);
+
+  if (
+    (path === "/api/memory" ||
+     path === "/v1/memory") &&
+    method === "GET"
+  ) {
+    const user = await getUser(request,env);
 
     if (!user) {
-      return response({ error: "Login required" }, 401);
+      return response({error:"Login required"},401);
     }
 
-    const result = await env.DB.prepare(
-      "SELECT memory_key,memory_value,updated_at FROM memories WHERE user_id=? ORDER BY updated_at DESC"
-    ).bind(user.id).all();
+    const result = await env.DB.prepare(`
+      SELECT memory_key,memory_value,updated_at
+      FROM memories WHERE user_id=?
+      ORDER BY updated_at DESC
+    `).bind(user.id).all();
 
     return response({
-      success: true,
-      memories: result.results || []
+      success:true,
+      memories:result.results || []
     });
   }
 
   // MEMORY SAVE
-  if (path === "/api/memory" && method === "POST") {
-    const user = await getUser(request, env);
+
+  if (
+    (path === "/api/memory" ||
+     path === "/v1/memory") &&
+    method === "POST"
+  ) {
+    const user = await getUser(request,env);
 
     if (!user) {
-      return response({ error: "Login required" }, 401);
+      return response({error:"Login required"},401);
     }
 
     const body = await request.json();
 
-    if (!body.key || typeof body.value !== "string") {
+    if (!body.key ||
+        typeof body.value !== "string") {
       return response({
-        error: "key and value required"
-      }, 400);
+        error:"key and value required"
+      },400);
     }
 
-    await env.DB.prepare(
-      "INSERT INTO memories (user_id,memory_key,memory_value) VALUES (?,?,?) ON CONFLICT(user_id,memory_key) DO UPDATE SET memory_value=excluded.memory_value,updated_at=CURRENT_TIMESTAMP"
-    ).bind(
+    await env.DB.prepare(`
+      INSERT INTO memories
+      (user_id,memory_key,memory_value)
+      VALUES (?,?,?)
+      ON CONFLICT(user_id,memory_key)
+      DO UPDATE SET
+      memory_value=excluded.memory_value,
+      updated_at=CURRENT_TIMESTAMP
+    `).bind(
       user.id,
-      body.key,
-      body.value.slice(0, 5000)
+      String(body.key).slice(0,200),
+      body.value.slice(0,5000)
     ).run();
 
     return response({
-      success: true,
-      message: "Memory saved"
+      success:true,
+      message:"Memory saved"
     });
   }
 
   // MEMORY DELETE
-  if (path === "/api/memory" && method === "DELETE") {
-    const user = await getUser(request, env);
+
+  if (
+    (path === "/api/memory" ||
+     path === "/v1/memory") &&
+    method === "DELETE"
+  ) {
+    const user = await getUser(request,env);
 
     if (!user) {
-      return response({ error: "Login required" }, 401);
+      return response({error:"Login required"},401);
     }
 
     const body = await request.json();
 
     if (body.key) {
-      await env.DB.prepare(
-        "DELETE FROM memories WHERE user_id=? AND memory_key=?"
-      ).bind(user.id, body.key).run();
+      await env.DB.prepare(`
+        DELETE FROM memories
+        WHERE user_id=? AND memory_key=?
+      `).bind(user.id,body.key).run();
     } else {
-      await env.DB.prepare(
-        "DELETE FROM memories WHERE user_id=?"
-      ).bind(user.id).run();
+      await env.DB.prepare(`
+        DELETE FROM memories WHERE user_id=?
+      `).bind(user.id).run();
     }
 
     return response({
-      success: true,
-      message: "Memory deleted"
+      success:true,
+      message:"Memory deleted"
     });
   }
 
   if (method !== "POST") {
-    return response({ error: "Endpoint not found" }, 404);
-  }
-
-  let body;
-
-  try {
-    body = await request.json();
-  } catch {
     return response({
-      error: "সঠিক JSON request পাঠান"
-    }, 400);
+      error:"Endpoint not found"
+    },404);
   }
+
+  const body = await request.json();
 
   // AI CHAT
-  if (path === "/api/chat" || path === "/v1/chat") {
-    const user = await getUser(request, env);
-    let memoryText = "";
+
+  if (
+    path === "/api/chat" ||
+    path === "/v1/chat"
+  ) {
+    const user = await getUser(request,env);
+    let memory = "";
 
     if (user) {
-      const saved = await env.DB.prepare(
-        "SELECT memory_key,memory_value FROM memories WHERE user_id=?"
-      ).bind(user.id).all();
+      const saved = await env.DB.prepare(`
+        SELECT memory_key,memory_value
+        FROM memories WHERE user_id=?
+      `).bind(user.id).all();
 
-      memoryText = (saved.results || [])
+      memory = (saved.results || [])
         .map(m => `${m.memory_key}: ${m.memory_value}`)
         .join("\n");
     }
 
     const history = Array.isArray(body.history)
       ? body.history.slice(-12)
-          .map(m => `${m.role === "assistant" ? "AI" : "User"}: ${String(m.content || "").slice(0, 3000)}`)
-          .join("\n")
+        .map(m =>
+          `${m.role === "assistant" ? "AI" : "User"}: ${String(m.content || "").slice(0,3000)}`
+        ).join("\n")
       : "";
 
     const prompt = body.message || body.prompt || "";
 
     if (!String(prompt).trim()) {
-      return response({ error: "Message is empty" }, 400);
+      return response({
+        error:"Message is empty"
+      },400);
     }
 
     const answer = await askAI(
       env,
       `${history}\nব্যবহারকারীর প্রশ্ন: ${prompt}`,
-      `প্রাসঙ্গিক সংরক্ষিত স্মৃতি: ${memoryText || "নেই"}`
+      `সংরক্ষিত স্মৃতি: ${memory || "নেই"}`
     );
 
     return response({
-      success: true,
+      success:true,
       answer,
-      reply: answer,
-      user: user
-        ? { name: user.name, email: user.email }
-        : null
+      reply:answer,
+      user:user ? {
+        name:user.name,
+        email:user.email
+      } : null
     });
   }
 
   // HSC TUTOR AND AGRICULTURE
+
   if (path === "/v1/learn") {
     const subject = body.subject === "agriculture"
-      ? "বাংলাদেশের কৃষি, ফসল, মাটি, রোগবালাই ও কৃষি সম্প্রসারণ"
-      : "বাংলাদেশ HSC পাঠ্যক্রম ও পরীক্ষার প্রস্তুতি";
+      ? "বাংলাদেশের কৃষি, ফসল, মাটি ও রোগবালাই"
+      : "বাংলাদেশ HSC পাঠ্যক্রম";
 
     const answer = await askAI(
       env,
       body.question || body.prompt,
-      `তুমি ${subject} বিষয়ে শিক্ষক/সহায়ক। ধাপে ধাপে সহজভাবে বুঝিয়ে দাও।`
+      `তুমি ${subject} বিষয়ে শিক্ষক।
+সহজভাবে ধাপে ধাপে বুঝিয়ে দাও।`
     );
 
-    return response({ success: true, answer });
+    return response({success:true,answer});
   }
 
   // CODING ASSISTANT
+
   if (path === "/v1/code/review") {
     const answer = await askAI(
       env,
-      `কোড/সমস্যা:\n${body.code || body.prompt}\n\nঅনুরোধ: ${body.prompt || "কোড পরীক্ষা করে উন্নতির পরামর্শ দাও"}`,
-      "তুমি একজন coding assistant। নিরাপত্তা, bug ও ব্যবহারযোগ্য সমাধান ব্যাখ্যা করো।"
+      `কোড:\n${body.code || ""}
+সমস্যা: ${body.prompt || "কোড পরীক্ষা করো"}`,
+      "Bug ও নিরাপত্তা সমস্যা বুঝিয়ে দাও।"
     );
 
-    return response({ success: true, answer });
+    return response({success:true,answer});
   }
 
   // AI AGENT PLANNING
+
   if (path === "/v1/agents/run") {
     if (body.requireConfirmation !== true) {
       return response({
-        error: "Agent action-এর আগে confirmation আবশ্যক"
-      }, 400);
+        error:"Confirmation প্রয়োজন"
+      },400);
     }
 
     const answer = await askAI(
       env,
-      `কাজ: ${body.task}\nইতিহাস: ${JSON.stringify(body.history || []).slice(0, 8000)}\nকোনো বাইরের account-এ action নিও না; শুধু পরিকল্পনা ও ধাপ দাও।`,
-      "তুমি AI planning assistant। বাস্তবে কোনো external action execute করতে পারো না; নিরাপদ step-by-step plan দাও।"
+      `কাজ: ${body.task}
+ইতিহাস: ${JSON.stringify(body.history || []).slice(0,8000)}`,
+      "শুধু পরিকল্পনা দাও। বাইরের কোনো action execute করো না।"
     );
 
     return response({
-      success: true,
+      success:true,
       answer,
-      actionsExecuted: false
+      actionsExecuted:false
     });
   }
 
-  // PDF / DOCUMENT TEXT ANALYSIS
+  // DOCUMENT ANALYSIS
+
   if (path === "/v1/documents") {
     const content = String(body.text || "");
 
     if (!content) {
       return response({
-        error: "Document text পাওয়া যায়নি"
-      }, 400);
+        error:"Document text পাওয়া যায়নি"
+      },400);
     }
 
-    if (content.length > 120000) {
+    if (content.length > 30000) {
       return response({
-        error: "এই request-এ সর্বোচ্চ 120000 অক্ষর পাঠানো যাবে; ছোট অংশে ভাগ করুন"
-      }, 413);
+        error:"ছোট অংশে ভাগ করে পাঠান"
+      },413);
     }
 
     const answer = await askAI(
       env,
-      `ফাইল: ${body.filename || "document"}\nপ্রশ্ন: ${body.question || body.prompt || "এই ডকুমেন্টটি বিশ্লেষণ করো"}\nডকুমেন্টের লেখা:\n${content}`,
-      "ডকুমেন্টে যা নেই তা বানিয়ে বলবে না। উদ্ধৃতি/তথ্য ও অনুমান আলাদা করবে।"
+      `ফাইল: ${body.filename || "document"}
+প্রশ্ন: ${body.question || body.prompt || "বিশ্লেষণ করো"}
+ডকুমেন্ট:
+${content}`,
+      "ডকুমেন্টে যা নেই তা বানিয়ে বলবে না।"
     );
 
-    return response({ success: true, answer });
+    return response({success:true,answer});
   }
 
-  // INTERNET SEARCH NOT CONFIGURED
+  // INTERNET SEARCH
+
   if (path === "/v1/research") {
     return response({
-      error: "Live Internet Search চালু করতে আলাদা Search API/provider key এবং secret configuration লাগবে।"
-    }, 501);
+      error:"Live Search API এখনো যুক্ত হয়নি"
+    },501);
   }
 
   // IMAGE GENERATION
+
   if (path === "/v1/images/generate") {
     if (!body.prompt) {
       return response({
-        error: "ছবি তৈরির prompt দিন"
-      }, 400);
+        error:"ছবি তৈরির prompt দিন"
+      },400);
     }
 
-    const result = await env.AI.run(IMAGE_MODEL, {
-      prompt: String(body.prompt).slice(0, 2000)
-    });
+    const result = await env.AI.run(
+      IMAGE_MODEL,
+      {
+        prompt:String(body.prompt).slice(0,2000)
+      }
+    );
 
-    let bytes = result;
-
-    if (result && result.image) {
-      bytes = result.image;
-    }
+    const bytes = result.image || result;
 
     if (!(bytes instanceof Uint8Array)) {
       return response({
-        error: "Image model-এর response format অপ্রত্যাশিত"
-      }, 502);
+        error:"Image response পাওয়া যায়নি"
+      },502);
     }
 
-    const binary = String.fromCharCode(...bytes);
+    let binary = "";
+
+    for (const byte of bytes) {
+      binary += String.fromCharCode(byte);
+    }
 
     return response({
-      success: true,
-      imageUrl: "data:image/png;base64," + btoa(binary),
-      answer: "ছবি তৈরি হয়েছে"
+      success:true,
+      imageUrl:"data:image/png;base64," + btoa(binary),
+      answer:"ছবি তৈরি হয়েছে"
     });
   }
 
   // IMAGE UNDERSTANDING
+
   if (path === "/v1/images/understand") {
     if (!body.image) {
-      return response({ error: "ছবি পাওয়া যায়নি" }, 400);
+      return response({
+        error:"ছবি পাওয়া যায়নি"
+      },400);
     }
 
-    const raw = String(body.image).replace(/^data:[^,]*,/, "");
+    const raw = String(body.image)
+      .replace(/^data:[^,]*,/,"");
+
     const bytes = Uint8Array.from(
       atob(raw),
       c => c.charCodeAt(0)
     );
 
-    const answer = await env.AI.run(VISION_MODEL, {
-      messages: [{
-        role: "user",
-        content: [
-          {
-            type: "text",
-            text: String(body.prompt || "ছবিটি বর্ণনা করো")
-          },
-          {
-            type: "image",
-            image: [...bytes]
-          }
-        ]
-      }],
-      max_tokens: 900
-    });
+    const result = await env.AI.run(
+      VISION_MODEL,
+      {
+        messages:[{
+          role:"user",
+          content:[
+            {
+              type:"text",
+              text:String(body.prompt || "ছবিটি বর্ণনা করো")
+            },
+            {
+              type:"image",
+              image:[...bytes]
+            }
+          ]
+        }],
+        max_tokens:900
+      }
+    );
 
     return response({
-      success: true,
-      answer: textOf(answer)
+      success:true,
+      answer:textOf(result)
     });
   }
 
-  // IMAGE EDITING NEEDS EXTERNAL PROVIDER
+  // IMAGE EDITING
+
   if (path === "/v1/images/edit") {
     return response({
-      error: "ছবি Edit করার জন্য আলাদা image-edit provider/API key লাগবে।"
-    }, 501);
+      error:"Image Edit API এখনো যুক্ত হয়নি"
+    },501);
   }
 
-  // VIDEO ANALYSIS NEEDS MEDIA PROCESSING SERVICE
+  // VIDEO AI
+
   if (path === "/v1/media/summarize") {
     return response({
-      error: "Video frame/audio extraction service এখনো configure করা হয়নি।"
-    }, 501);
+      error:"Video processing service এখনো যুক্ত হয়নি"
+    },501);
   }
 
   // VOICE
+
   if (path === "/v1/voice/transcribe") {
     if (body.text) {
       return response({
-        success: true,
-        text: String(body.text),
-        answer: String(body.text),
-        message: "Browser voice input text গ্রহণ করা হয়েছে"
+        success:true,
+        text:String(body.text),
+        answer:String(body.text)
       });
     }
 
     return response({
-      error: "Audio transcription provider এখনো configure করা হয়নি"
-    }, 501);
+      error:"Audio transcription API এখনো যুক্ত হয়নি"
+    },501);
   }
 
   return response({
-    error: "Endpoint not found",
+    error:"Endpoint not found",
     path
-  }, 404);
+  },404);
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request,env) {
     try {
-      return await handle(request, env);
+      return await handle(request,env);
     } catch (error) {
+      console.error(error);
+
       return response({
-        error: "Server error",
-        details: error?.message || String(error)
-      }, 500);
+        error:"Server error"
+      },500);
     }
   }
 };
