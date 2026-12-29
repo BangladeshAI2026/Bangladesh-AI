@@ -38,7 +38,7 @@ async function hash(value) {
     .join("");
 }
 
-// UPDATED PASSWORD HASH
+// PASSWORD HASH
 async function passwordHash(password, salt) {
   try {
     const key = await crypto.subtle.importKey(
@@ -171,14 +171,51 @@ async function getUser(request, env) {
   `).bind(session.user_id).first();
 }
 
+// IMPROVED AI RESPONSE READER
 function textOf(result) {
-  return result?.response ||
-    result?.result?.response ||
-    result?.description ||
-    (typeof result === "string" ? result : "") ||
-    "দুঃখিত, উত্তর তৈরি করা যায়নি।";
+  if (typeof result === "string") {
+    return result.trim();
+  }
+
+  if (!result || typeof result !== "object") {
+    return "";
+  }
+
+  const candidates = [
+    result.response,
+    result.text,
+    result.content,
+    result.output_text,
+    result.result?.response,
+    result.result?.text,
+    result.result?.content,
+    result.message?.content,
+    result.choices?.[0]?.message?.content,
+    result.choices?.[0]?.text
+  ];
+
+  for (const item of candidates) {
+    if (typeof item === "string" && item.trim()) {
+      return item.trim();
+    }
+
+    if (Array.isArray(item)) {
+      const combined = item
+        .map(part => {
+          if (typeof part === "string") return part;
+          return part?.text || part?.content || "";
+        })
+        .join("")
+        .trim();
+
+      if (combined) return combined;
+    }
+  }
+
+  return "";
 }
 
+// IMPROVED AI FUNCTION
 async function askAI(env, prompt, extra = "") {
   if (!env.AI) {
     throw new Error("Workers AI binding পাওয়া যায়নি");
@@ -200,13 +237,31 @@ ${extra}`
       },
       {
         role: "user",
-        content: String(prompt || "").slice(0,30000)
+        content: String(prompt || "").slice(0, 30000)
       }
     ],
     max_tokens: 1400
   });
 
-  return textOf(result);
+  const answer = textOf(result);
+
+  if (!answer) {
+    let diagnostic = "";
+
+    try {
+      diagnostic = JSON.stringify(result).slice(0, 3000);
+    } catch {
+      diagnostic = String(result);
+    }
+
+    console.error("AI_EMPTY_RESPONSE:", diagnostic);
+
+    throw new Error(
+      "AI থেকে খালি উত্তর এসেছে। Response format পরীক্ষা করতে হবে।"
+    );
+  }
+
+  return answer;
 }
 
 async function handle(request, env) {
@@ -236,7 +291,6 @@ async function handle(request, env) {
   }
 
   // EMAIL SIGNUP AND LOGIN
-
   if (
     path === "/v1/auth/signup" ||
     path === "/v1/auth/login" ||
@@ -308,6 +362,7 @@ async function handle(request, env) {
         ).run();
       } catch (error) {
         console.error("SIGNUP_DATABASE_ERROR:", error);
+
         return response({
           error: "Account তৈরি করা যায়নি"
         }, 409);
@@ -342,7 +397,6 @@ async function handle(request, env) {
   }
 
   // GOOGLE LOGIN
-
   if (
     (path === "/api/auth/google" || path === "/v1/auth/google") &&
     method === "POST"
@@ -403,7 +457,6 @@ async function handle(request, env) {
   }
 
   // CURRENT USER
-
   if (
     (path === "/api/auth/me" || path === "/v1/auth/me") &&
     method === "GET"
@@ -416,7 +469,6 @@ async function handle(request, env) {
   }
 
   // LOGOUT
-
   if (
     (path === "/api/auth/logout" || path === "/v1/auth/logout") &&
     method === "POST"
@@ -436,7 +488,6 @@ async function handle(request, env) {
   }
 
   // MEMORY GET
-
   if (
     (path === "/api/memory" || path === "/v1/memory") &&
     method === "GET"
@@ -460,7 +511,6 @@ async function handle(request, env) {
   }
 
   // MEMORY SAVE
-
   if (
     (path === "/api/memory" || path === "/v1/memory") &&
     method === "POST"
@@ -498,7 +548,6 @@ async function handle(request, env) {
   }
 
   // MEMORY DELETE
-
   if (
     (path === "/api/memory" || path === "/v1/memory") &&
     method === "DELETE"
@@ -535,7 +584,6 @@ async function handle(request, env) {
   const body = await request.json();
 
   // AI CHAT
-
   if (path === "/api/chat" || path === "/v1/chat") {
     const user = await getUser(request, env);
     let memory = "";
@@ -574,6 +622,9 @@ async function handle(request, env) {
       success: true,
       answer,
       reply: answer,
+      message: answer,
+      text: answer,
+      content: answer,
       user: user ? {
         name: user.name,
         email: user.email
@@ -582,7 +633,6 @@ async function handle(request, env) {
   }
 
   // HSC TUTOR AND AGRICULTURE
-
   if (path === "/v1/learn") {
     const subject = body.subject === "agriculture"
       ? "বাংলাদেশের কৃষি, ফসল, মাটি ও রোগবালাই"
@@ -599,7 +649,6 @@ async function handle(request, env) {
   }
 
   // CODING ASSISTANT
-
   if (path === "/v1/code/review") {
     const answer = await askAI(
       env,
@@ -612,7 +661,6 @@ async function handle(request, env) {
   }
 
   // AI AGENT PLANNING
-
   if (path === "/v1/agents/run") {
     if (body.requireConfirmation !== true) {
       return response({ error: "Confirmation প্রয়োজন" }, 400);
@@ -633,7 +681,6 @@ async function handle(request, env) {
   }
 
   // DOCUMENT ANALYSIS
-
   if (path === "/v1/documents") {
     const content = String(body.text || "");
 
@@ -657,8 +704,7 @@ ${content}`,
     return response({ success: true, answer });
   }
 
-  // INTERNET SEARCH
-
+  // INTERNET SEARCH — NOT YET CONNECTED
   if (path === "/v1/research") {
     return response({
       error: "Live Search API এখনো যুক্ত হয়নি"
@@ -666,7 +712,6 @@ ${content}`,
   }
 
   // IMAGE GENERATION
-
   if (path === "/v1/images/generate") {
     if (!body.prompt) {
       return response({ error: "ছবি তৈরির prompt দিন" }, 400);
@@ -696,7 +741,6 @@ ${content}`,
   }
 
   // IMAGE UNDERSTANDING
-
   if (path === "/v1/images/understand") {
     if (!body.image) {
       return response({ error: "ছবি পাওয়া যায়নি" }, 400);
@@ -726,22 +770,26 @@ ${content}`,
       max_tokens: 900
     });
 
+    const answer = textOf(result);
+
+    if (!answer) {
+      throw new Error("ছবির AI থেকে উত্তর পাওয়া যায়নি");
+    }
+
     return response({
       success: true,
-      answer: textOf(result)
+      answer
     });
   }
 
-  // IMAGE EDITING
-
+  // IMAGE EDITING — NOT YET CONNECTED
   if (path === "/v1/images/edit") {
     return response({
       error: "Image Edit API এখনো যুক্ত হয়নি"
     }, 501);
   }
 
-  // VIDEO AI
-
+  // VIDEO AI — NOT YET CONNECTED
   if (path === "/v1/media/summarize") {
     return response({
       error: "Video processing service এখনো যুক্ত হয়নি"
@@ -749,7 +797,6 @@ ${content}`,
   }
 
   // VOICE
-
   if (path === "/v1/voice/transcribe") {
     if (body.text) {
       return response({
