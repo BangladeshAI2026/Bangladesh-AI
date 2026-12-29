@@ -1,5 +1,5 @@
-// Bangladesh AI — Cloudflare Worker
-// Bindings: AI, DB
+// Bangladesh AI — Complete Cloudflare Worker
+// Bindings required: AI, DB
 
 const GOOGLE_CLIENT_ID = "980156306366-eu19st1m3o8950jjmtt8mgu2eal0uv5i.apps.googleusercontent.com";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -30,8 +30,10 @@ function getToken(request) {
 }
 
 async function hash(value) {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(value)
+  );
 
   return [...new Uint8Array(digest)]
     .map(b => b.toString(16).padStart(2, "0"))
@@ -49,48 +51,32 @@ async function passwordHash(password, salt) {
       ["deriveBits"]
     );
 
-    const bits = await crypto.subtle.deriveBits(
-      {
-        name: "PBKDF2",
-        salt: new TextEncoder().encode(String(salt)),
-        iterations: 100000,
-        hash: "SHA-256"
-      },
-      key,
-      256
-    );
+    const bits = await crypto.subtle.deriveBits({
+      name: "PBKDF2",
+      salt: new TextEncoder().encode(String(salt)),
+      iterations: 100000,
+      hash: "SHA-256"
+    }, key, 256);
 
     return [...new Uint8Array(bits)]
       .map(b => b.toString(16).padStart(2, "0"))
       .join("");
-
   } catch (error) {
-    console.error(
-      "PASSWORD_HASH_DIAGNOSTIC:",
-      error?.name,
-      error?.message
-    );
-
-    throw new Error(
-      "PASSWORD_HASH_FAILED: " +
-      String(error?.name) + ": " +
-      String(error?.message)
-    );
+    console.error("PASSWORD_HASH_DIAGNOSTIC:", error?.name, error?.message);
+    throw new Error("PASSWORD_HASH_FAILED: " + String(error?.message || error));
   }
 }
 
 function sameHash(a, b) {
   if (a.length !== b.length) return false;
-
   let diff = 0;
-
   for (let i = 0; i < a.length; i++) {
     diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
-
   return diff === 0;
 }
 
+// AUTH RATE LIMIT
 async function rateLimit(request, env) {
   await env.DB.prepare(`
     CREATE TABLE IF NOT EXISTS auth_limits (
@@ -109,22 +95,10 @@ async function rateLimit(request, env) {
     INSERT INTO auth_limits (key,attempts,started)
     VALUES (?,1,?)
     ON CONFLICT(key) DO UPDATE SET
-      attempts = CASE
-        WHEN started < ? THEN 1
-        ELSE attempts + 1
-      END,
-      started = CASE
-        WHEN started < ? THEN ?
-        ELSE started
-      END
+      attempts = CASE WHEN started < ? THEN 1 ELSE attempts + 1 END,
+      started = CASE WHEN started < ? THEN ? ELSE started END
     RETURNING attempts
-  `).bind(
-    key,
-    now,
-    now - window,
-    now - window,
-    now
-  ).first();
+  `).bind(key, now, now - window, now - window, now).first();
 
   return result.attempts <= 10;
 }
@@ -133,13 +107,9 @@ async function createSession(env, user) {
   const token = crypto.randomUUID() + crypto.randomUUID();
 
   await env.DB.prepare(`
-    INSERT INTO sessions
-    (token_hash,user_id,expires_at)
+    INSERT INTO sessions (token_hash,user_id,expires_at)
     VALUES (?,?,datetime('now','+30 days'))
-  `).bind(
-    await hash(token),
-    user.id
-  ).run();
+  `).bind(await hash(token), user.id).run();
 
   return response({
     success: true,
@@ -154,32 +124,24 @@ async function createSession(env, user) {
 
 async function getUser(request, env) {
   const token = getToken(request);
-
   if (!token || !env.DB) return null;
 
   const session = await env.DB.prepare(`
     SELECT user_id FROM sessions
-    WHERE token_hash=?
-    AND expires_at>datetime('now')
+    WHERE token_hash=? AND expires_at>datetime('now')
   `).bind(await hash(token)).first();
 
   if (!session) return null;
 
   return await env.DB.prepare(`
-    SELECT id,email,name FROM users
-    WHERE id=?
+    SELECT id,email,name FROM users WHERE id=?
   `).bind(session.user_id).first();
 }
 
-// IMPROVED AI RESPONSE READER
+// AI RESPONSE READER
 function textOf(result) {
-  if (typeof result === "string") {
-    return result.trim();
-  }
-
-  if (!result || typeof result !== "object") {
-    return "";
-  }
+  if (typeof result === "string") return result.trim();
+  if (!result || typeof result !== "object") return "";
 
   const candidates = [
     result.response,
@@ -195,18 +157,13 @@ function textOf(result) {
   ];
 
   for (const item of candidates) {
-    if (typeof item === "string" && item.trim()) {
-      return item.trim();
-    }
+    if (typeof item === "string" && item.trim()) return item.trim();
 
     if (Array.isArray(item)) {
-      const combined = item
-        .map(part => {
-          if (typeof part === "string") return part;
-          return part?.text || part?.content || "";
-        })
-        .join("")
-        .trim();
+      const combined = item.map(part => {
+        if (typeof part === "string") return part;
+        return part?.text || part?.content || "";
+      }).join("").trim();
 
       if (combined) return combined;
     }
@@ -215,11 +172,9 @@ function textOf(result) {
   return "";
 }
 
-// IMPROVED AI FUNCTION
+// MAIN AI
 async function askAI(env, prompt, extra = "") {
-  if (!env.AI) {
-    throw new Error("Workers AI binding পাওয়া যায়নি");
-  }
+  if (!env.AI) throw new Error("Workers AI binding পাওয়া যায়নি");
 
   const result = await env.AI.run(MODEL, {
     messages: [
@@ -246,34 +201,90 @@ ${extra}`
   const answer = textOf(result);
 
   if (!answer) {
-    let diagnostic = "";
-
-    try {
-      diagnostic = JSON.stringify(result).slice(0, 3000);
-    } catch {
-      diagnostic = String(result);
-    }
-
-    console.error("AI_EMPTY_RESPONSE:", diagnostic);
-
-    throw new Error(
-      "AI থেকে খালি উত্তর এসেছে। Response format পরীক্ষা করতে হবে।"
-    );
+    console.error("AI_EMPTY_RESPONSE:", JSON.stringify(result).slice(0, 3000));
+    throw new Error("AI থেকে খালি উত্তর এসেছে।");
   }
 
   return answer;
 }
 
+// LIVE WEB SEARCH HELPERS
+function cleanHTML(value) {
+  return String(value || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function searchWeb(query) {
+  const searchURL =
+    "https://html.duckduckgo.com/html/?q=" +
+    encodeURIComponent(query);
+
+  const res = await fetch(searchURL, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (compatible; BangladeshAI/1.0)",
+      "Accept": "text/html"
+    },
+    signal: AbortSignal.timeout(12000)
+  });
+
+  if (!res.ok) {
+    throw new Error("Internet Search পাওয়া যাচ্ছে না");
+  }
+
+  const html = await res.text();
+
+  const links = [...html.matchAll(
+    /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
+  )];
+
+  const snippets = [...html.matchAll(
+    /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi
+  )];
+
+  const results = [];
+
+  for (let i = 0; i < links.length && results.length < 6; i++) {
+    try {
+      const parsed = new URL(
+        links[i][1],
+        "https://html.duckduckgo.com"
+      );
+
+      const target = parsed.searchParams.get("uddg") || parsed.href;
+      const title = cleanHTML(links[i][2]);
+      const snippet = cleanHTML(snippets[i]?.[1] || "");
+
+      if (
+        title &&
+        /^https?:\/\//i.test(target) &&
+        !results.some(item => item.url === target)
+      ) {
+        results.push({ title, url: target, snippet });
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return results;
+}
+
+// REQUEST HANDLER
 async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method;
 
   if (method === "OPTIONS") {
-    return new Response(null, {
-      status: 204,
-      headers: headers()
-    });
+    return new Response(null, { status: 204, headers: headers() });
   }
 
   if (path === "/" && method === "GET") {
@@ -285,18 +296,16 @@ async function handle(request, env) {
   }
 
   if (!env.DB || !env.AI) {
-    return response({
-      error: "DB অথবা AI binding পাওয়া যায়নি"
-    }, 500);
+    return response({ error: "DB অথবা AI binding পাওয়া যায়নি" }, 500);
   }
 
   // EMAIL SIGNUP AND LOGIN
-  if (
-    path === "/v1/auth/signup" ||
-    path === "/v1/auth/login" ||
-    path === "/api/auth/signup" ||
-    path === "/api/auth/login"
-  ) {
+  if ([
+    "/v1/auth/signup",
+    "/v1/auth/login",
+    "/api/auth/signup",
+    "/api/auth/login"
+  ].includes(path)) {
     if (method !== "POST") {
       return response({ error: "Method not allowed" }, 405);
     }
@@ -308,11 +317,7 @@ async function handle(request, env) {
     }
 
     const body = await request.json();
-
-    const email = String(body.email || "")
-      .trim()
-      .toLowerCase();
-
+    const email = String(body.email || "").trim().toLowerCase();
     const password = String(body.password || "");
 
     if (
@@ -329,15 +334,12 @@ async function handle(request, env) {
     }
 
     const existing = await env.DB.prepare(`
-      SELECT id,email,name,password_hash
-      FROM users WHERE email=?
+      SELECT id,email,name,password_hash FROM users WHERE email=?
     `).bind(email).first();
 
     if (path.endsWith("/signup")) {
       if (existing) {
-        return response({
-          error: "এই Email দিয়ে account আছে"
-        }, 409);
+        return response({ error: "এই Email দিয়ে account আছে" }, 409);
       }
 
       const salt = crypto.randomUUID();
@@ -351,8 +353,7 @@ async function handle(request, env) {
 
       try {
         await env.DB.prepare(`
-          INSERT INTO users
-          (id,email,name,password_hash)
+          INSERT INTO users (id,email,name,password_hash)
           VALUES (?,?,?,?)
         `).bind(
           user.id,
@@ -362,35 +363,24 @@ async function handle(request, env) {
         ).run();
       } catch (error) {
         console.error("SIGNUP_DATABASE_ERROR:", error);
-
-        return response({
-          error: "Account তৈরি করা যায়নি"
-        }, 409);
+        return response({ error: "Account তৈরি করা যায়নি" }, 409);
       }
 
       return await createSession(env, user);
     }
 
     if (!existing || !existing.password_hash) {
-      return response({
-        error: "Email অথবা Password ভুল"
-      }, 401);
+      return response({ error: "Email অথবা Password ভুল" }, 401);
     }
 
     const [salt, stored] = existing.password_hash.split(":");
-
     if (!salt || !stored) {
-      return response({
-        error: "Email অথবা Password ভুল"
-      }, 401);
+      return response({ error: "Email অথবা Password ভুল" }, 401);
     }
 
     const entered = await passwordHash(password, salt);
-
     if (!sameHash(entered, stored)) {
-      return response({
-        error: "Email অথবা Password ভুল"
-      }, 401);
+      return response({ error: "Email অথবা Password ভুল" }, 401);
     }
 
     return await createSession(env, existing);
@@ -402,7 +392,6 @@ async function handle(request, env) {
     method === "POST"
   ) {
     const body = await request.json();
-
     if (!body.credential) {
       return response({ error: "Google credential missing" }, 400);
     }
@@ -462,7 +451,6 @@ async function handle(request, env) {
     method === "GET"
   ) {
     const user = await getUser(request, env);
-
     return user
       ? response({ success: true, user })
       : response({ error: "Not logged in" }, 401);
@@ -474,17 +462,13 @@ async function handle(request, env) {
     method === "POST"
   ) {
     const token = getToken(request);
-
     if (token) {
       await env.DB.prepare(
         "DELETE FROM sessions WHERE token_hash=?"
       ).bind(await hash(token)).run();
     }
 
-    return response({
-      success: true,
-      message: "Logout হয়েছে"
-    });
+    return response({ success: true, message: "Logout হয়েছে" });
   }
 
   // MEMORY GET
@@ -493,10 +477,7 @@ async function handle(request, env) {
     method === "GET"
   ) {
     const user = await getUser(request, env);
-
-    if (!user) {
-      return response({ error: "Login required" }, 401);
-    }
+    if (!user) return response({ error: "Login required" }, 401);
 
     const result = await env.DB.prepare(`
       SELECT memory_key,memory_value,updated_at
@@ -516,20 +497,15 @@ async function handle(request, env) {
     method === "POST"
   ) {
     const user = await getUser(request, env);
-
-    if (!user) {
-      return response({ error: "Login required" }, 401);
-    }
+    if (!user) return response({ error: "Login required" }, 401);
 
     const body = await request.json();
-
     if (!body.key || typeof body.value !== "string") {
       return response({ error: "key and value required" }, 400);
     }
 
     await env.DB.prepare(`
-      INSERT INTO memories
-      (user_id,memory_key,memory_value)
+      INSERT INTO memories (user_id,memory_key,memory_value)
       VALUES (?,?,?)
       ON CONFLICT(user_id,memory_key)
       DO UPDATE SET
@@ -541,10 +517,7 @@ async function handle(request, env) {
       body.value.slice(0, 5000)
     ).run();
 
-    return response({
-      success: true,
-      message: "Memory saved"
-    });
+    return response({ success: true, message: "Memory saved" });
   }
 
   // MEMORY DELETE
@@ -553,17 +526,13 @@ async function handle(request, env) {
     method === "DELETE"
   ) {
     const user = await getUser(request, env);
-
-    if (!user) {
-      return response({ error: "Login required" }, 401);
-    }
+    if (!user) return response({ error: "Login required" }, 401);
 
     const body = await request.json();
 
     if (body.key) {
       await env.DB.prepare(`
-        DELETE FROM memories
-        WHERE user_id=? AND memory_key=?
+        DELETE FROM memories WHERE user_id=? AND memory_key=?
       `).bind(user.id, body.key).run();
     } else {
       await env.DB.prepare(`
@@ -571,10 +540,7 @@ async function handle(request, env) {
       `).bind(user.id).run();
     }
 
-    return response({
-      success: true,
-      message: "Memory deleted"
-    });
+    return response({ success: true, message: "Memory deleted" });
   }
 
   if (method !== "POST") {
@@ -600,14 +566,12 @@ async function handle(request, env) {
     }
 
     const history = Array.isArray(body.history)
-      ? body.history.slice(-12)
-        .map(m =>
+      ? body.history.slice(-12).map(m =>
           `${m.role === "assistant" ? "AI" : "User"}: ${String(m.content || "").slice(0, 3000)}`
         ).join("\n")
       : "";
 
     const prompt = body.message || body.prompt || "";
-
     if (!String(prompt).trim()) {
       return response({ error: "Message is empty" }, 400);
     }
@@ -625,10 +589,7 @@ async function handle(request, env) {
       message: answer,
       text: answer,
       content: answer,
-      user: user ? {
-        name: user.name,
-        email: user.email
-      } : null
+      user: user ? { name: user.name, email: user.email } : null
     });
   }
 
@@ -641,8 +602,7 @@ async function handle(request, env) {
     const answer = await askAI(
       env,
       body.question || body.prompt,
-      `তুমি ${subject} বিষয়ে শিক্ষক।
-সহজভাবে ধাপে ধাপে বুঝিয়ে দাও।`
+      `তুমি ${subject} বিষয়ে শিক্ষক। সহজভাবে ধাপে ধাপে বুঝিয়ে দাও।`
     );
 
     return response({ success: true, answer });
@@ -704,11 +664,53 @@ ${content}`,
     return response({ success: true, answer });
   }
 
-  // INTERNET SEARCH — NOT YET CONNECTED
+  // LIVE INTERNET SEARCH
   if (path === "/v1/research") {
+    const query = String(
+      body.query || body.question || body.prompt || ""
+    ).trim();
+
+    if (!query) {
+      return response({ error: "সার্চ করার প্রশ্ন লিখুন" }, 400);
+    }
+
+    if (query.length > 500) {
+      return response({ error: "সার্চ প্রশ্ন ৫০০ অক্ষরের মধ্যে দিন" }, 400);
+    }
+
+    const results = await searchWeb(query);
+
+    if (!results.length) {
+      return response({
+        success: false,
+        error: "কোনো সার্চ ফলাফল পাওয়া যায়নি"
+      }, 502);
+    }
+
+    const sources = results.map((item, index) =>
+      `${index + 1}. ${item.title}
+URL: ${item.url}
+বিবরণ: ${item.snippet}`
+    ).join("\n\n");
+
+    const answer = await askAI(
+      env,
+      `ব্যবহারকারীর প্রশ্ন: ${query}
+
+ইন্টারনেট সার্চের ফলাফল:
+${sources}
+
+ফলাফলের ভিত্তিতে সহজ বাংলায় উত্তর দাও।
+তথ্য না থাকলে অনুমান করবে না।
+প্রাসঙ্গিক উৎসের URL উল্লেখ করবে।`,
+      "তুমি Bangladesh AI-এর Live Research Assistant।"
+    );
+
     return response({
-      error: "Live Search API এখনো যুক্ত হয়নি"
-    }, 501);
+      success: true,
+      answer,
+      results
+    });
   }
 
   // IMAGE GENERATION
@@ -728,7 +730,6 @@ ${content}`,
     }
 
     let binary = "";
-
     for (const byte of bytes) {
       binary += String.fromCharCode(byte);
     }
@@ -747,11 +748,7 @@ ${content}`,
     }
 
     const raw = String(body.image).replace(/^data:[^,]*,/, "");
-
-    const bytes = Uint8Array.from(
-      atob(raw),
-      c => c.charCodeAt(0)
-    );
+    const bytes = Uint8Array.from(atob(raw), c => c.charCodeAt(0));
 
     const result = await env.AI.run(VISION_MODEL, {
       messages: [{
@@ -771,25 +768,19 @@ ${content}`,
     });
 
     const answer = textOf(result);
+    if (!answer) throw new Error("ছবির AI থেকে উত্তর পাওয়া যায়নি");
 
-    if (!answer) {
-      throw new Error("ছবির AI থেকে উত্তর পাওয়া যায়নি");
-    }
-
-    return response({
-      success: true,
-      answer
-    });
+    return response({ success: true, answer });
   }
 
-  // IMAGE EDITING — NOT YET CONNECTED
+  // IMAGE EDITING — NOT CONNECTED
   if (path === "/v1/images/edit") {
     return response({
       error: "Image Edit API এখনো যুক্ত হয়নি"
     }, 501);
   }
 
-  // VIDEO AI — NOT YET CONNECTED
+  // VIDEO AI — NOT CONNECTED
   if (path === "/v1/media/summarize") {
     return response({
       error: "Video processing service এখনো যুক্ত হয়নি"
@@ -817,6 +808,7 @@ ${content}`,
   }, 404);
 }
 
+// CLOUDFLARE WORKER ENTRY
 export default {
   async fetch(request, env) {
     try {
