@@ -1,4 +1,4 @@
-// Bangladesh AI — Complete Cloudflare Worker v4
+// Bangladesh AI — Complete Cloudflare Worker v5
 // Required Bindings: AI, DB
 
 const GOOGLE_CLIENT_ID = "980156306366-eu19st1m3o8950jjmtt8mgu2eal0uv5i.apps.googleusercontent.com";
@@ -6,6 +6,10 @@ const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct";
 const ORIGIN = "https://bangladeshai2026.github.io";
+
+// =====================================
+// COMMON HELPERS
+// =====================================
 
 function headers() {
   return {
@@ -161,9 +165,15 @@ async function askAI(env, prompt, extra = "") {
 সহজ বাংলায় উত্তর দেবে।
 ইংরেজি চাইলে ইংরেজিতে উত্তর দেবে।
 নিজেকে ChatGPT বলবে না।
-প্রতিষ্ঠাতা সম্পর্কে জানতে চাইলে বলবে:
-Ekrami Ahmed (Antor)।
-নিজে থেকে প্রতিষ্ঠাতার নাম বলবে না।
+
+ব্যক্তিগত তথ্যের নিয়ম:
+১. ব্যবহারকারীর নাম, পরিবার, লক্ষ্য, পেশা বা ব্যক্তিগত তথ্য অনুমান করবে না।
+২. নিশ্চিতভাবে দেওয়া তথ্য বা সংরক্ষিত স্মৃতিতে থাকা তথ্য ছাড়া ব্যক্তিগত দাবি করবে না।
+৩. কোনো তথ্য জানা না থাকলে স্পষ্টভাবে বলবে যে তথ্যটি জানা নেই।
+৪. আগের কথোপকথনে নিশ্চিতভাবে বলা হয়নি এমন তথ্য বানিয়ে বলবে না।
+৫. প্রতিষ্ঠাতা সম্পর্কে জানতে চাইলে বলবে: Ekrami Ahmed (Antor)।
+৬. নিজে থেকে প্রতিষ্ঠাতার নাম বলবে না।
+
 ${extra}`
       },
       {
@@ -180,7 +190,7 @@ ${extra}`
 }
 
 // =====================================
-// BANGLADESH GOOGLE NEWS SEARCH
+// SEARCH HELPERS
 // =====================================
 
 function decodeHTML(value) {
@@ -209,29 +219,43 @@ function xmlValue(item, tag) {
   return decodeHTML(match?.[1] || "");
 }
 
+function decodeURL(value) {
+  try {
+    const url = new URL(value, "https://duckduckgo.com");
+    const target = url.searchParams.get("uddg");
+    return target ? decodeURIComponent(target) : url.href;
+  } catch {
+    return value;
+  }
+}
+
 function cleanNewsURL(value) {
   try {
-    const url = new URL(value);
+    const url = new URL(decodeURL(value));
     if (!["http:", "https:"].includes(url.protocol)) return "";
     if (url.hostname.includes("google.com") &&
         url.pathname.includes("/search")) return "";
+    if (url.hostname.includes("duckduckgo.com") &&
+        url.pathname.includes("/y.js")) return "";
     return url.href;
   } catch {
     return "";
   }
 }
 
-function isRelevantNews(item, query) {
-  const text = (item.title + " " + item.snippet + " " + item.url).toLowerCase();
+function isRelevantNews(item) {
+  const text = (
+    item.title + " " + item.snippet + " " + item.url
+  ).toLowerCase();
 
   const unwanted = [
-    "microsoft.com", "microsoft support", "microsoft account",
-    "sign in", "windows support", "office.com",
-    "facebook.com", "instagram.com", "youtube.com"
+    "microsoft support", "microsoft account",
+    "windows support", "office.com",
+    "facebook.com", "instagram.com"
   ];
 
   if (unwanted.some(word => text.includes(word))) return false;
-  if (!item.title || item.title.length < 8) return false;
+  if (!item.title || item.title.length < 5) return false;
   if (!item.url) return false;
 
   return true;
@@ -248,6 +272,7 @@ function isBangladeshNewsQuery(query) {
   return terms.some(term => q.includes(term));
 }
 
+// GOOGLE NEWS
 async function searchGoogleNews(query, language = "bn") {
   let searchQuery = query;
 
@@ -269,7 +294,7 @@ async function searchGoogleNews(query, language = "bn") {
       "User-Agent": "Mozilla/5.0 (compatible; BangladeshAI/1.0)",
       "Accept": "application/rss+xml, application/xml, text/xml"
     },
-    signal: AbortSignal.timeout(12000)
+    signal: AbortSignal.timeout(10000)
   });
 
   if (!res.ok) throw new Error("Google News HTTP " + res.status);
@@ -280,23 +305,15 @@ async function searchGoogleNews(query, language = "bn") {
 
   for (const match of items) {
     const item = match[1];
-    const title = xmlValue(item, "title");
-    const rawLink = xmlValue(item, "link");
-    const description = xmlValue(item, "description");
-    const pubDate = xmlValue(item, "pubDate");
-    const source = xmlValue(item, "source");
-
-    const target = cleanNewsURL(rawLink);
-
     const news = {
-      title,
-      url: target,
-      snippet: description.slice(0, 700),
-      source: source || "Google News",
-      publishedAt: pubDate || null
+      title: xmlValue(item, "title"),
+      url: cleanNewsURL(xmlValue(item, "link")),
+      snippet: xmlValue(item, "description").slice(0, 700),
+      source: xmlValue(item, "source") || "Google News",
+      publishedAt: xmlValue(item, "pubDate") || null
     };
 
-    if (isRelevantNews(news, query) &&
+    if (isRelevantNews(news) &&
         !results.some(x => x.url === news.url)) {
       results.push(news);
     }
@@ -307,6 +324,7 @@ async function searchGoogleNews(query, language = "bn") {
   return results;
 }
 
+// BING NEWS
 async function searchBingNews(query) {
   const url =
     "https://www.bing.com/news/search?format=rss&q=" +
@@ -328,41 +346,107 @@ async function searchBingNews(query) {
 
   for (const match of items) {
     const item = match[1];
-    const title = xmlValue(item, "title");
-    const target = cleanNewsURL(xmlValue(item, "link"));
-    const snippet = xmlValue(item, "description");
-    const pubDate = xmlValue(item, "pubDate");
-
     const news = {
-      title,
-      url: target,
-      snippet: snippet.slice(0, 700),
+      title: xmlValue(item, "title"),
+      url: cleanNewsURL(xmlValue(item, "link")),
+      snippet: xmlValue(item, "description").slice(0, 700),
       source: "Bing News",
-      publishedAt: pubDate || null
+      publishedAt: xmlValue(item, "pubDate") || null
     };
 
-    if (isRelevantNews(news, query) &&
+    if (isRelevantNews(news) &&
         !results.some(x => x.url === news.url)) {
       results.push(news);
     }
 
-    if (results.length >= 8) break;
+    if (results.length >= 10) break;
   }
 
   return results;
 }
 
+// DUCKDUCKGO LITE
+async function searchDuckDuckGo(query) {
+  const url =
+    "https://lite.duckduckgo.com/lite/?q=" +
+    encodeURIComponent(query);
+
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (compatible; BangladeshAI/1.0)",
+      "Accept": "text/html"
+    },
+    signal: AbortSignal.timeout(10000)
+  });
+
+  if (!res.ok) throw new Error("DuckDuckGo HTTP " + res.status);
+
+  const html = await res.text();
+  const results = [];
+
+  const rows = [...html.matchAll(
+    /<tr[^>]*>([\s\S]*?)<\/tr>/gi
+  )];
+
+  for (const row of rows) {
+    const content = row[1];
+
+    const linkMatch = content.match(
+      /<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i
+    );
+
+    if (!linkMatch) continue;
+
+    const target = cleanNewsURL(linkMatch[1]);
+    const title = decodeHTML(linkMatch[2]);
+
+    if (!target || !title || title.length < 5) continue;
+
+    const snippetMatch = content.match(
+      /class=["'][^"']*result-snippet[^"']*["'][^>]*>([\s\S]*?)<\/td>/i
+    );
+
+    const snippet = decodeHTML(snippetMatch?.[1] || "");
+
+    const item = {
+      title,
+      url: target,
+      snippet: snippet.slice(0, 700),
+      source: "DuckDuckGo",
+      publishedAt: null
+    };
+
+    if (isRelevantNews(item) &&
+        !results.some(x => x.url === item.url)) {
+      results.push(item);
+    }
+
+    if (results.length >= 10) break;
+  }
+
+  return results;
+}
+
+// COMBINED SEARCH WITH FALLBACKS
 async function searchWeb(query) {
-  const jobs = await Promise.allSettled([
-    searchGoogleNews(query, "bn"),
-    searchGoogleNews(query, "en"),
-    searchBingNews(query)
-  ]);
+  const providers = [
+    ["Google News Bangla", () => searchGoogleNews(query, "bn")],
+    ["Google News English", () => searchGoogleNews(query, "en")],
+    ["Bing News", () => searchBingNews(query)],
+    ["DuckDuckGo", () => searchDuckDuckGo(query)]
+  ];
 
   const results = [];
   const errors = [];
 
-  for (const job of jobs) {
+  // Run providers independently so one failure does not stop others.
+  const jobs = await Promise.allSettled(
+    providers.map(provider => provider[1]())
+  );
+
+  for (let i = 0; i < jobs.length; i++) {
+    const job = jobs[i];
+
     if (job.status === "fulfilled") {
       for (const item of job.value) {
         if (item.url &&
@@ -371,14 +455,19 @@ async function searchWeb(query) {
         }
       }
     } else {
-      errors.push(String(job.reason?.message || job.reason));
+      errors.push(
+        providers[i][0] + ": " +
+        String(job.reason?.message || job.reason)
+      );
     }
   }
 
-  console.log("NEWS_SEARCH_RESULTS:", results.length);
-  console.log("NEWS_SEARCH_ERRORS:", JSON.stringify(errors));
-  console.log("NEWS_SEARCH_HEADLINES:",
-    JSON.stringify(results.slice(0, 5).map(x => x.title)));
+  console.log("SEARCH_RESULTS:", results.length);
+  console.log("SEARCH_ERRORS:", JSON.stringify(errors));
+  console.log(
+    "SEARCH_HEADLINES:",
+    JSON.stringify(results.slice(0, 5).map(x => x.title))
+  );
 
   return {
     results: results.slice(0, 12),
@@ -404,7 +493,7 @@ async function handle(request, env) {
       status: "online",
       app: "Bangladesh AI",
       message: "Backend is running",
-      search: "Google News Bangladesh + Bing News"
+      search: "Google News + Bing News + DuckDuckGo fallback"
     });
   }
 
@@ -493,6 +582,7 @@ async function handle(request, env) {
   if ((path === "/api/auth/google" || path === "/v1/auth/google") &&
       method === "POST") {
     const body = await request.json();
+
     if (!body.credential) {
       return response({ error: "Google credential missing" }, 400);
     }
@@ -555,11 +645,13 @@ async function handle(request, env) {
   if ((path === "/api/auth/logout" || path === "/v1/auth/logout") &&
       method === "POST") {
     const token = getToken(request);
+
     if (token) {
       await env.DB.prepare(
         "DELETE FROM sessions WHERE token_hash=?"
       ).bind(await hash(token)).run();
     }
+
     return response({ success: true, message: "Logout হয়েছে" });
   }
 
@@ -585,6 +677,7 @@ async function handle(request, env) {
     if (!user) return response({ error: "Login required" }, 401);
 
     const body = await request.json();
+
     if (!body.key || typeof body.value !== "string") {
       return response({ error: "key and value required" }, 400);
     }
@@ -612,6 +705,7 @@ async function handle(request, env) {
     if (!user) return response({ error: "Login required" }, 401);
 
     const body = await request.json();
+
     if (body.key) {
       await env.DB.prepare(`
         DELETE FROM memories WHERE user_id=? AND memory_key=?
@@ -654,6 +748,7 @@ async function handle(request, env) {
       : "";
 
     const prompt = body.message || body.prompt || "";
+
     if (!String(prompt).trim()) {
       return response({ error: "Message is empty" }, 400);
     }
@@ -698,6 +793,7 @@ async function handle(request, env) {
 সমস্যা: ${body.prompt || "কোড পরীক্ষা করো"}`,
       "Bug ও নিরাপত্তা সমস্যা বুঝিয়ে দাও।"
     );
+
     return response({ success: true, answer });
   }
 
@@ -720,6 +816,7 @@ async function handle(request, env) {
   // DOCUMENT ANALYSIS
   if (path === "/v1/documents") {
     const content = String(body.text || "");
+
     if (!content) {
       return response({ error: "Document text পাওয়া যায়নি" }, 400);
     }
@@ -796,7 +893,8 @@ ${sources}
       success: true,
       answer,
       results,
-      providerCount: [...new Set(results.map(x => x.source))].length
+      providerCount: [...new Set(results.map(x => x.source))].length,
+      searchErrors: search.errors
     });
   }
 
@@ -811,6 +909,7 @@ ${sources}
     });
 
     const bytes = result.image || result;
+
     if (!(bytes instanceof Uint8Array)) {
       return response({ error: "Image response পাওয়া যায়নি" }, 502);
     }
@@ -891,7 +990,10 @@ ${sources}
   return response({ error: "Endpoint not found", path }, 404);
 }
 
+// =====================================
 // CLOUDFLARE WORKER ENTRY
+// =====================================
+
 export default {
   async fetch(request, env) {
     try {
