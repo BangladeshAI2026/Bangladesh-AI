@@ -1,0 +1,11 @@
+name = "bangladesh-ai-backend"
+main = "worker.js"
+compatibility_date = "2026-12-29"
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bangladesh-ai-memory"
+database_id = "d56c0263-534e-470b-97f5-26c4c8123181"
