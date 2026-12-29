@@ -1,5 +1,5 @@
 // Bangladesh AI — Complete Cloudflare Worker
-// Bindings required: AI, DB
+// Required Bindings: AI, DB
 
 const GOOGLE_CLIENT_ID = "980156306366-eu19st1m3o8950jjmtt8mgu2eal0uv5i.apps.googleusercontent.com";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -70,9 +70,11 @@ async function passwordHash(password, salt) {
 function sameHash(a, b) {
   if (a.length !== b.length) return false;
   let diff = 0;
+
   for (let i = 0; i < a.length; i++) {
     diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
+
   return diff === 0;
 }
 
@@ -208,67 +210,137 @@ ${extra}`
   return answer;
 }
 
-// LIVE WEB SEARCH HELPERS
-function cleanHTML(value) {
+// =====================================
+// IMPROVED LIVE INTERNET SEARCH
+// =====================================
+
+function decodeHTML(value) {
   return String(value || "")
-    .replace(/<[^>]*>/g, "")
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<[^>]*>/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) =>
+      String.fromCharCode(parseInt(n, 16))
+    )
     .replace(/\s+/g, " ")
     .trim();
 }
 
-async function searchWeb(query) {
-  const searchURL =
+function decodeURL(value) {
+  let result = String(value || "");
+
+  try {
+    result = decodeURIComponent(result.replace(/\+/g, "%20"));
+  } catch {}
+
+  return result;
+}
+
+// SEARCH METHOD 1: BING RSS
+async function searchBing(query) {
+  const url =
+    "https://www.bing.com/search?format=rss&q=" +
+    encodeURIComponent(query);
+
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0",
+      "Accept": "application/rss+xml, application/xml, text/xml"
+    },
+    signal: AbortSignal.timeout(10000)
+  });
+
+  if (!res.ok) throw new Error("Bing HTTP " + res.status);
+
+  const xml = await res.text();
+  const items = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)];
+  const results = [];
+
+  for (const match of items) {
+    const item = match[1];
+
+    const titleMatch = item.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const linkMatch = item.match(/<link[^>]*>([\s\S]*?)<\/link>/i);
+    const descMatch = item.match(/<description[^>]*>([\s\S]*?)<\/description>/i);
+
+    const title = decodeHTML(titleMatch?.[1] || "");
+    const target = decodeHTML(linkMatch?.[1] || "").trim();
+    const snippet = decodeHTML(descMatch?.[1] || "");
+
+    if (!title || !/^https?:\/\//i.test(target)) continue;
+
+    results.push({
+      title,
+      url: target,
+      snippet,
+      source: "Bing"
+    });
+
+    if (results.length >= 6) break;
+  }
+
+  return results;
+}
+
+// SEARCH METHOD 2: DUCKDUCKGO HTML
+async function searchDuckDuckGo(query) {
+  const url =
     "https://html.duckduckgo.com/html/?q=" +
     encodeURIComponent(query);
 
-  const res = await fetch(searchURL, {
+  const res = await fetch(url, {
     headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; BangladeshAI/1.0)",
-      "Accept": "text/html"
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+      "Accept": "text/html,application/xhtml+xml"
     },
-    signal: AbortSignal.timeout(12000)
+    signal: AbortSignal.timeout(10000)
   });
 
-  if (!res.ok) {
-    throw new Error("Internet Search পাওয়া যাচ্ছে না");
-  }
+  if (!res.ok) throw new Error("DuckDuckGo HTTP " + res.status);
 
   const html = await res.text();
 
-  const links = [...html.matchAll(
-    /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
-  )];
-
-  const snippets = [...html.matchAll(
-    /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi
-  )];
+  const links = [
+    ...html.matchAll(
+      /<a\b[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi
+    )
+  ];
 
   const results = [];
 
-  for (let i = 0; i < links.length && results.length < 6; i++) {
+  for (const match of links) {
     try {
-      const parsed = new URL(
-        links[i][1],
-        "https://html.duckduckgo.com"
-      );
+      let target = match[1].replace(/&amp;/g, "&");
+      const title = decodeHTML(match[2]);
 
-      const target = parsed.searchParams.get("uddg") || parsed.href;
-      const title = cleanHTML(links[i][2]);
-      const snippet = cleanHTML(snippets[i]?.[1] || "");
+      const parsed = new URL(target, "https://duckduckgo.com");
+
+      const redirected = parsed.searchParams.get("uddg");
+      if (redirected) target = redirected;
+
+      target = decodeURL(target);
 
       if (
         title &&
         /^https?:\/\//i.test(target) &&
         !results.some(item => item.url === target)
       ) {
-        results.push({ title, url: target, snippet });
+        results.push({
+          title,
+          url: target,
+          snippet: "",
+          source: "DuckDuckGo"
+        });
       }
+
+      if (results.length >= 6) break;
     } catch {
       continue;
     }
@@ -277,7 +349,105 @@ async function searchWeb(query) {
   return results;
 }
 
+// SEARCH METHOD 3: DUCKDUCKGO LITE
+async function searchDuckDuckGoLite(query) {
+  const url =
+    "https://lite.duckduckgo.com/lite/?q=" +
+    encodeURIComponent(query);
+
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0",
+      "Accept": "text/html"
+    },
+    signal: AbortSignal.timeout(10000)
+  });
+
+  if (!res.ok) throw new Error("DuckDuckGo Lite HTTP " + res.status);
+
+  const html = await res.text();
+  const links = [
+    ...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)
+  ];
+
+  const results = [];
+
+  for (const match of links) {
+    try {
+      let target = match[1].replace(/&amp;/g, "&");
+      const title = decodeHTML(match[2]);
+
+      if (!title || title.length < 3) continue;
+
+      const parsed = new URL(target, "https://lite.duckduckgo.com");
+      const redirected = parsed.searchParams.get("uddg");
+
+      if (redirected) target = redirected;
+
+      if (
+        /^https?:\/\//i.test(target) &&
+        !target.includes("duckduckgo.com") &&
+        !results.some(item => item.url === target)
+      ) {
+        results.push({
+          title,
+          url: target,
+          snippet: "",
+          source: "DuckDuckGo Lite"
+        });
+      }
+
+      if (results.length >= 6) break;
+    } catch {
+      continue;
+    }
+  }
+
+  return results;
+}
+
+// COMBINE SEARCH PROVIDERS
+async function searchWeb(query) {
+  const providers = [
+    searchBing(query),
+    searchDuckDuckGo(query),
+    searchDuckDuckGoLite(query)
+  ];
+
+  const settled = await Promise.allSettled(providers);
+  const results = [];
+  const errors = [];
+
+  for (let i = 0; i < settled.length; i++) {
+    const item = settled[i];
+
+    if (item.status === "fulfilled") {
+      for (const result of item.value) {
+        if (
+          result.url &&
+          !results.some(existing => existing.url === result.url)
+        ) {
+          results.push(result);
+        }
+      }
+    } else {
+      errors.push(String(item.reason?.message || item.reason));
+    }
+  }
+
+  console.log("SEARCH_RESULTS:", results.length);
+  console.log("SEARCH_ERRORS:", JSON.stringify(errors));
+
+  return {
+    results: results.slice(0, 10),
+    errors
+  };
+}
+
+// =====================================
 // REQUEST HANDLER
+// =====================================
+
 async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -291,7 +461,8 @@ async function handle(request, env) {
     return response({
       status: "online",
       app: "Bangladesh AI",
-      message: "Backend is running"
+      message: "Backend is running",
+      search: "multi-provider"
     });
   }
 
@@ -374,11 +545,13 @@ async function handle(request, env) {
     }
 
     const [salt, stored] = existing.password_hash.split(":");
+
     if (!salt || !stored) {
       return response({ error: "Email অথবা Password ভুল" }, 401);
     }
 
     const entered = await passwordHash(password, salt);
+
     if (!sameHash(entered, stored)) {
       return response({ error: "Email অথবা Password ভুল" }, 401);
     }
@@ -392,6 +565,7 @@ async function handle(request, env) {
     method === "POST"
   ) {
     const body = await request.json();
+
     if (!body.credential) {
       return response({ error: "Google credential missing" }, 400);
     }
@@ -451,6 +625,7 @@ async function handle(request, env) {
     method === "GET"
   ) {
     const user = await getUser(request, env);
+
     return user
       ? response({ success: true, user })
       : response({ error: "Not logged in" }, 401);
@@ -462,6 +637,7 @@ async function handle(request, env) {
     method === "POST"
   ) {
     const token = getToken(request);
+
     if (token) {
       await env.DB.prepare(
         "DELETE FROM sessions WHERE token_hash=?"
@@ -500,6 +676,7 @@ async function handle(request, env) {
     if (!user) return response({ error: "Login required" }, 401);
 
     const body = await request.json();
+
     if (!body.key || typeof body.value !== "string") {
       return response({ error: "key and value required" }, 400);
     }
@@ -572,6 +749,7 @@ async function handle(request, env) {
       : "";
 
     const prompt = body.message || body.prompt || "";
+
     if (!String(prompt).trim()) {
       return response({ error: "Message is empty" }, 400);
     }
@@ -678,19 +856,24 @@ ${content}`,
       return response({ error: "সার্চ প্রশ্ন ৫০০ অক্ষরের মধ্যে দিন" }, 400);
     }
 
-    const results = await searchWeb(query);
+    const search = await searchWeb(query);
+    const results = search.results;
 
     if (!results.length) {
+      console.error("ALL_SEARCH_PROVIDERS_FAILED:", search.errors);
+
       return response({
         success: false,
-        error: "কোনো সার্চ ফলাফল পাওয়া যায়নি"
+        error: "কোনো সার্চ ফলাফল পাওয়া যায়নি",
+        details: search.errors
       }, 502);
     }
 
     const sources = results.map((item, index) =>
       `${index + 1}. ${item.title}
 URL: ${item.url}
-বিবরণ: ${item.snippet}`
+বিবরণ: ${item.snippet || "বিবরণ পাওয়া যায়নি"}
+সার্চ উৎস: ${item.source}`
     ).join("\n\n");
 
     const answer = await askAI(
@@ -702,14 +885,16 @@ ${sources}
 
 ফলাফলের ভিত্তিতে সহজ বাংলায় উত্তর দাও।
 তথ্য না থাকলে অনুমান করবে না।
+সাম্প্রতিক তথ্যের তারিখ জানা না থাকলে তা উল্লেখ করবে।
 প্রাসঙ্গিক উৎসের URL উল্লেখ করবে।`,
-      "তুমি Bangladesh AI-এর Live Research Assistant।"
+      "তুমি Bangladesh AI-এর Live Research Assistant। সার্চ ফলাফলের বাইরে থেকে বর্তমান খবর বানিয়ে বলবে না।"
     );
 
     return response({
       success: true,
       answer,
-      results
+      results,
+      providerCount: [...new Set(results.map(x => x.source))].length
     });
   }
 
@@ -730,6 +915,7 @@ ${sources}
     }
 
     let binary = "";
+
     for (const byte of bytes) {
       binary += String.fromCharCode(byte);
     }
@@ -768,6 +954,7 @@ ${sources}
     });
 
     const answer = textOf(result);
+
     if (!answer) throw new Error("ছবির AI থেকে উত্তর পাওয়া যায়নি");
 
     return response({ success: true, answer });
