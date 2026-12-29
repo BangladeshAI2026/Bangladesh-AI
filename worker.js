@@ -1,14 +1,21 @@
-// Bangladesh AI — Complete Cloudflare Worker v5
-// Required Bindings: AI, DB
+// Bangladesh AI — Complete Cloudflare Worker v6
+// Required bindings: AI, DB
+// Optional variable: PAID_FEATURES_ENABLED = true
 
 const GOOGLE_CLIENT_ID = "980156306366-eu19st1m3o8950jjmtt8mgu2eal0uv5i.apps.googleusercontent.com";
+
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
-const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct";
+const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+
+const IMAGE_EDIT_MODEL = "xai/grok-imagine-image";
+const VIDEO_MODEL = "xai/grok-imagine-video";
+
 const ORIGIN = "https://bangladeshai2026.github.io";
+const FREE_DAILY_LIMIT = 50;
 
 // =====================================
-// COMMON HELPERS
+// COMMON
 // =====================================
 
 function headers() {
@@ -63,7 +70,7 @@ async function passwordHash(password, salt) {
 }
 
 function sameHash(a, b) {
-  if (a.length !== b.length) return false;
+  if (!a || !b || a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) {
     diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -71,7 +78,7 @@ function sameHash(a, b) {
   return diff === 0;
 }
 
-async function rateLimit(request, env) {
+async function createTables(env) {
   await env.DB.prepare(`
     CREATE TABLE IF NOT EXISTS auth_limits (
       key TEXT PRIMARY KEY,
@@ -79,6 +86,19 @@ async function rateLimit(request, env) {
       started INTEGER NOT NULL
     )
   `).run();
+
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS daily_usage (
+      user_id TEXT NOT NULL,
+      usage_date TEXT NOT NULL,
+      requests INTEGER DEFAULT 0,
+      PRIMARY KEY(user_id, usage_date)
+    )
+  `).run();
+}
+
+async function rateLimit(request, env) {
+  await createTables(env);
 
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   const key = await hash(ip);
@@ -108,13 +128,17 @@ async function createSession(env, user) {
   return response({
     success: true,
     token,
-    user: { id: user.id, email: user.email, name: user.name }
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name
+    }
   });
 }
 
 async function getUser(request, env) {
   const token = getToken(request);
-  if (!token || !env.DB) return null;
+  if (!token) return null;
 
   const session = await env.DB.prepare(`
     SELECT user_id FROM sessions
@@ -133,9 +157,12 @@ function textOf(result) {
   if (!result || typeof result !== "object") return "";
 
   const candidates = [
-    result.response, result.text, result.content, result.output_text,
-    result.result?.response, result.result?.text,
-    result.result?.content, result.message?.content,
+    result.response,
+    result.text,
+    result.content,
+    result.output_text,
+    result.result?.response,
+    result.result?.text,
     result.choices?.[0]?.message?.content,
     result.choices?.[0]?.text
   ];
@@ -144,14 +171,71 @@ function textOf(result) {
     if (typeof item === "string" && item.trim()) return item.trim();
 
     if (Array.isArray(item)) {
-      const combined = item.map(part =>
-        typeof part === "string" ? part : part?.text || part?.content || ""
+      const combined = item.map(x =>
+        typeof x === "string" ? x : x?.text || ""
       ).join("").trim();
+
       if (combined) return combined;
     }
   }
+
   return "";
 }
+
+// =====================================
+// FREE PLAN AND USAGE
+// =====================================
+
+async function checkFreeUsage(user, env) {
+  if (!user) {
+    return {
+      allowed: true,
+      remaining: null,
+      plan: "guest"
+    };
+  }
+
+  await createTables(env);
+
+  const date = new Date().toISOString().slice(0, 10);
+
+  const row = await env.DB.prepare(`
+    SELECT requests FROM daily_usage
+    WHERE user_id=? AND usage_date=?
+  `).bind(user.id, date).first();
+
+  const used = Number(row?.requests || 0);
+
+  if (used >= FREE_DAILY_LIMIT) {
+    return {
+      allowed: false,
+      remaining: 0,
+      plan: "free"
+    };
+  }
+
+  await env.DB.prepare(`
+    INSERT INTO daily_usage (user_id,usage_date,requests)
+    VALUES (?,?,1)
+    ON CONFLICT(user_id,usage_date)
+    DO UPDATE SET requests=requests+1
+  `).bind(user.id, date).run();
+
+  return {
+    allowed: true,
+    remaining: FREE_DAILY_LIMIT - used - 1,
+    plan: "free"
+  };
+}
+
+function paidAllowed(body, env) {
+  return env.PAID_FEATURES_ENABLED === "true" &&
+    body.confirmPaid === true;
+}
+
+// =====================================
+// AI
+// =====================================
 
 async function askAI(env, prompt, extra = "") {
   if (!env.AI) throw new Error("Workers AI binding পাওয়া যায়নি");
@@ -166,13 +250,11 @@ async function askAI(env, prompt, extra = "") {
 ইংরেজি চাইলে ইংরেজিতে উত্তর দেবে।
 নিজেকে ChatGPT বলবে না।
 
-ব্যক্তিগত তথ্যের নিয়ম:
-১. ব্যবহারকারীর নাম, পরিবার, লক্ষ্য, পেশা বা ব্যক্তিগত তথ্য অনুমান করবে না।
-২. নিশ্চিতভাবে দেওয়া তথ্য বা সংরক্ষিত স্মৃতিতে থাকা তথ্য ছাড়া ব্যক্তিগত দাবি করবে না।
-৩. কোনো তথ্য জানা না থাকলে স্পষ্টভাবে বলবে যে তথ্যটি জানা নেই।
-৪. আগের কথোপকথনে নিশ্চিতভাবে বলা হয়নি এমন তথ্য বানিয়ে বলবে না।
-৫. প্রতিষ্ঠাতা সম্পর্কে জানতে চাইলে বলবে: Ekrami Ahmed (Antor)।
-৬. নিজে থেকে প্রতিষ্ঠাতার নাম বলবে না।
+ব্যক্তিগত তথ্য অনুমান করবে না।
+অজানা তথ্য বানিয়ে বলবে না।
+প্রতিষ্ঠাতা সম্পর্কে জানতে চাইলে বলবে:
+Ekrami Ahmed (Antor)।
+নিজে থেকে প্রতিষ্ঠাতার নাম বলবে না।
 
 ${extra}`
       },
@@ -181,23 +263,22 @@ ${extra}`
         content: String(prompt || "").slice(0, 30000)
       }
     ],
-    max_tokens: 1400
+    max_tokens: 1800
   });
 
   const answer = textOf(result);
-  if (!answer) throw new Error("AI থেকে খালি উত্তর এসেছে।");
+  if (!answer) throw new Error("AI থেকে উত্তর পাওয়া যায়নি");
+
   return answer;
 }
 
 // =====================================
-// SEARCH HELPERS
+// INTERNET SEARCH
 // =====================================
 
 function decodeHTML(value) {
   return String(value || "")
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
     .replace(/<[^>]*>/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
@@ -205,9 +286,6 @@ function decodeHTML(value) {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&nbsp;/g, " ")
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n) =>
-      String.fromCharCode(parseInt(n, 16)))
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -219,85 +297,24 @@ function xmlValue(item, tag) {
   return decodeHTML(match?.[1] || "");
 }
 
-function decodeURL(value) {
+function safeURL(value) {
   try {
-    const url = new URL(value, "https://duckduckgo.com");
-    const target = url.searchParams.get("uddg");
-    return target ? decodeURIComponent(target) : url.href;
-  } catch {
-    return value;
-  }
-}
-
-function cleanNewsURL(value) {
-  try {
-    const url = new URL(decodeURL(value));
-    if (!["http:", "https:"].includes(url.protocol)) return "";
-    if (url.hostname.includes("google.com") &&
-        url.pathname.includes("/search")) return "";
-    if (url.hostname.includes("duckduckgo.com") &&
-        url.pathname.includes("/y.js")) return "";
-    return url.href;
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol)
+      ? url.href
+      : "";
   } catch {
     return "";
   }
 }
 
-function isRelevantNews(item) {
-  const text = (
-    item.title + " " + item.snippet + " " + item.url
-  ).toLowerCase();
-
-  const unwanted = [
-    "microsoft support", "microsoft account",
-    "windows support", "office.com",
-    "facebook.com", "instagram.com"
-  ];
-
-  if (unwanted.some(word => text.includes(word))) return false;
-  if (!item.title || item.title.length < 5) return false;
-  if (!item.url) return false;
-
-  return true;
-}
-
-function isBangladeshNewsQuery(query) {
-  const q = query.toLowerCase();
-  const terms = [
-    "বাংলাদেশ", "দেশের খবর", "আজকের খবর", "সর্বশেষ খবর",
-    "জাতীয় খবর", "রাজনীতি", "ঢাকা", "bangladesh",
-    "bangladesh news", "latest news", "today news",
-    "দেশের সর্বশেষ", "আজকের সর্বশেষ"
-  ];
-  return terms.some(term => q.includes(term));
-}
-
-// GOOGLE NEWS
-async function searchGoogleNews(query, language = "bn") {
-  let searchQuery = query;
-
-  if (isBangladeshNewsQuery(query)) {
-    searchQuery = query + " Bangladesh";
-  }
-
-  const params = new URLSearchParams({
-    q: searchQuery,
-    hl: language === "bn" ? "bn" : "en-US",
-    gl: "BD",
-    ceid: language === "bn" ? "BD:bn" : "BD:en"
-  });
-
-  const url = "https://news.google.com/rss/search?" + params.toString();
-
+async function searchRSS(url, source) {
   const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; BangladeshAI/1.0)",
-      "Accept": "application/rss+xml, application/xml, text/xml"
-    },
+    headers: { "User-Agent": "Mozilla/5.0 BangladeshAI/1.0" },
     signal: AbortSignal.timeout(10000)
   });
 
-  if (!res.ok) throw new Error("Google News HTTP " + res.status);
+  if (!res.ok) throw new Error(source + " HTTP " + res.status);
 
   const xml = await res.text();
   const items = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)];
@@ -305,15 +322,16 @@ async function searchGoogleNews(query, language = "bn") {
 
   for (const match of items) {
     const item = match[1];
+
     const news = {
       title: xmlValue(item, "title"),
-      url: cleanNewsURL(xmlValue(item, "link")),
+      url: safeURL(xmlValue(item, "link")),
       snippet: xmlValue(item, "description").slice(0, 700),
-      source: xmlValue(item, "source") || "Google News",
+      source,
       publishedAt: xmlValue(item, "pubDate") || null
     };
 
-    if (isRelevantNews(news) &&
+    if (news.title && news.url &&
         !results.some(x => x.url === news.url)) {
       results.push(news);
     }
@@ -324,150 +342,40 @@ async function searchGoogleNews(query, language = "bn") {
   return results;
 }
 
-// BING NEWS
-async function searchBingNews(query) {
-  const url =
-    "https://www.bing.com/news/search?format=rss&q=" +
-    encodeURIComponent(query);
-
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0",
-      "Accept": "application/rss+xml, application/xml"
-    },
-    signal: AbortSignal.timeout(10000)
-  });
-
-  if (!res.ok) throw new Error("Bing News HTTP " + res.status);
-
-  const xml = await res.text();
-  const items = [...xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)];
-  const results = [];
-
-  for (const match of items) {
-    const item = match[1];
-    const news = {
-      title: xmlValue(item, "title"),
-      url: cleanNewsURL(xmlValue(item, "link")),
-      snippet: xmlValue(item, "description").slice(0, 700),
-      source: "Bing News",
-      publishedAt: xmlValue(item, "pubDate") || null
-    };
-
-    if (isRelevantNews(news) &&
-        !results.some(x => x.url === news.url)) {
-      results.push(news);
-    }
-
-    if (results.length >= 10) break;
-  }
-
-  return results;
-}
-
-// DUCKDUCKGO LITE
-async function searchDuckDuckGo(query) {
-  const url =
-    "https://lite.duckduckgo.com/lite/?q=" +
-    encodeURIComponent(query);
-
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; BangladeshAI/1.0)",
-      "Accept": "text/html"
-    },
-    signal: AbortSignal.timeout(10000)
-  });
-
-  if (!res.ok) throw new Error("DuckDuckGo HTTP " + res.status);
-
-  const html = await res.text();
-  const results = [];
-
-  const rows = [...html.matchAll(
-    /<tr[^>]*>([\s\S]*?)<\/tr>/gi
-  )];
-
-  for (const row of rows) {
-    const content = row[1];
-
-    const linkMatch = content.match(
-      /<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i
-    );
-
-    if (!linkMatch) continue;
-
-    const target = cleanNewsURL(linkMatch[1]);
-    const title = decodeHTML(linkMatch[2]);
-
-    if (!target || !title || title.length < 5) continue;
-
-    const snippetMatch = content.match(
-      /class=["'][^"']*result-snippet[^"']*["'][^>]*>([\s\S]*?)<\/td>/i
-    );
-
-    const snippet = decodeHTML(snippetMatch?.[1] || "");
-
-    const item = {
-      title,
-      url: target,
-      snippet: snippet.slice(0, 700),
-      source: "DuckDuckGo",
-      publishedAt: null
-    };
-
-    if (isRelevantNews(item) &&
-        !results.some(x => x.url === item.url)) {
-      results.push(item);
-    }
-
-    if (results.length >= 10) break;
-  }
-
-  return results;
-}
-
-// COMBINED SEARCH WITH FALLBACKS
 async function searchWeb(query) {
+  const encoded = encodeURIComponent(query);
+
   const providers = [
-    ["Google News Bangla", () => searchGoogleNews(query, "bn")],
-    ["Google News English", () => searchGoogleNews(query, "en")],
-    ["Bing News", () => searchBingNews(query)],
-    ["DuckDuckGo", () => searchDuckDuckGo(query)]
+    () => searchRSS(
+      "https://news.google.com/rss/search?q=" +
+      encoded + "&hl=bn&gl=BD&ceid=BD:bn",
+      "Google News"
+    ),
+    () => searchRSS(
+      "https://www.bing.com/news/search?format=rss&q=" +
+      encoded,
+      "Bing News"
+    )
   ];
+
+  const jobs = await Promise.allSettled(
+    providers.map(fn => fn())
+  );
 
   const results = [];
   const errors = [];
 
-  // Run providers independently so one failure does not stop others.
-  const jobs = await Promise.allSettled(
-    providers.map(provider => provider[1]())
-  );
-
-  for (let i = 0; i < jobs.length; i++) {
-    const job = jobs[i];
-
+  for (const job of jobs) {
     if (job.status === "fulfilled") {
       for (const item of job.value) {
-        if (item.url &&
-            !results.some(x => x.url === item.url)) {
+        if (!results.some(x => x.url === item.url)) {
           results.push(item);
         }
       }
     } else {
-      errors.push(
-        providers[i][0] + ": " +
-        String(job.reason?.message || job.reason)
-      );
+      errors.push(String(job.reason?.message || job.reason));
     }
   }
-
-  console.log("SEARCH_RESULTS:", results.length);
-  console.log("SEARCH_ERRORS:", JSON.stringify(errors));
-  console.log(
-    "SEARCH_HEADLINES:",
-    JSON.stringify(results.slice(0, 5).map(x => x.title))
-  );
 
   return {
     results: results.slice(0, 12),
@@ -476,7 +384,71 @@ async function searchWeb(query) {
 }
 
 // =====================================
-// REQUEST HANDLER
+// PAID AI FEATURES
+// =====================================
+
+async function runPaidImageEdit(env, body) {
+  if (!paidAllowed(body, env)) {
+    return response({
+      error: "Paid feature চালু নেই অথবা confirmation দেওয়া হয়নি।"
+    }, 403);
+  }
+
+  if (!body.prompt || !body.image) {
+    return response({
+      error: "ছবি এবং edit prompt দিতে হবে"
+    }, 400);
+  }
+
+  const result = await env.AI.run(IMAGE_EDIT_MODEL, {
+    prompt: String(body.prompt).slice(0, 2000),
+    image: String(body.image).replace(/^data:[^,]*,/, "")
+  });
+
+  return response({
+    success: true,
+    result,
+    message: "Image edit request সম্পন্ন"
+  });
+}
+
+async function runVideoAI(env, body) {
+  if (!paidAllowed(body, env)) {
+    return response({
+      error: "Paid video feature চালু নেই অথবা confirmation দেওয়া হয়নি।"
+    }, 403);
+  }
+
+  if (!body.prompt) {
+    return response({ error: "Video prompt দিন" }, 400);
+  }
+
+  const operation = ["generate", "edit", "extend"].includes(body.operation)
+    ? body.operation
+    : "generate";
+
+  const input = {
+    prompt: String(body.prompt).slice(0, 2000),
+    _operation: operation,
+    duration: Math.min(15, Math.max(1, Number(body.duration || 5))),
+    aspect_ratio: body.aspect_ratio || "16:9",
+    resolution: body.resolution || "480p"
+  };
+
+  if (body.image) input.image = body.image;
+  if (body.video) input.video = body.video;
+
+  const result = await env.AI.run(VIDEO_MODEL, input);
+
+  return response({
+    success: true,
+    result,
+    message: "Video request পাঠানো হয়েছে"
+  });
+}
+
+// =====================================
+// MAIN HANDLER
 // =====================================
 
 async function handle(request, env) {
@@ -485,23 +457,31 @@ async function handle(request, env) {
   const method = request.method;
 
   if (method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: headers() });
+    return new Response(null, {
+      status: 204,
+      headers: headers()
+    });
   }
 
   if (path === "/" && method === "GET") {
     return response({
       status: "online",
       app: "Bangladesh AI",
-      message: "Backend is running",
-      search: "Google News + Bing News + DuckDuckGo fallback"
+      version: "6.0",
+      message: "Backend is running"
     });
   }
 
   if (!env.DB || !env.AI) {
-    return response({ error: "DB অথবা AI binding পাওয়া যায়নি" }, 500);
+    return response({
+      error: "DB অথবা AI binding পাওয়া যায়নি"
+    }, 500);
   }
 
-  // EMAIL SIGNUP AND LOGIN
+  // =====================================
+  // SIGNUP / LOGIN
+  // =====================================
+
   if ([
     "/v1/auth/signup", "/v1/auth/login",
     "/api/auth/signup", "/api/auth/login"
@@ -511,24 +491,19 @@ async function handle(request, env) {
     }
 
     if (!(await rateLimit(request, env))) {
-      return response({
-        error: "অনেকবার চেষ্টা করেছেন। ১৫ মিনিট পরে আবার চেষ্টা করুন।"
-      }, 429);
+      return response({ error: "১৫ মিনিট পরে আবার চেষ্টা করুন" }, 429);
     }
 
     const body = await request.json();
     const email = String(body.email || "").trim().toLowerCase();
     const password = String(body.password || "");
 
-    if (email.length > 254 ||
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return response({ error: "সঠিক Email দিন" }, 400);
     }
 
     if (password.length < 12 || password.length > 128) {
-      return response({
-        error: "Password 12 থেকে 128 অক্ষরের হতে হবে"
-      }, 400);
+      return response({ error: "Password 12-128 অক্ষরের হতে হবে" }, 400);
     }
 
     const existing = await env.DB.prepare(`
@@ -542,44 +517,42 @@ async function handle(request, env) {
 
       const salt = crypto.randomUUID();
       const digest = await passwordHash(password, salt);
+
       const user = {
         id: crypto.randomUUID(),
         email,
         name: email.split("@")[0]
       };
 
-      try {
-        await env.DB.prepare(`
-          INSERT INTO users (id,email,name,password_hash)
-          VALUES (?,?,?,?)
-        `).bind(user.id, user.email, user.name, salt + ":" + digest).run();
-      } catch (error) {
-        console.error("SIGNUP_DATABASE_ERROR:", error);
-        return response({ error: "Account তৈরি করা যায়নি" }, 409);
-      }
+      await env.DB.prepare(`
+        INSERT INTO users (id,email,name,password_hash)
+        VALUES (?,?,?,?)
+      `).bind(
+        user.id, user.email, user.name, salt + ":" + digest
+      ).run();
 
-      return await createSession(env, user);
+      return createSession(env, user);
     }
 
-    if (!existing || !existing.password_hash) {
+    if (!existing?.password_hash) {
       return response({ error: "Email অথবা Password ভুল" }, 401);
     }
 
     const [salt, stored] = existing.password_hash.split(":");
-    if (!salt || !stored) {
-      return response({ error: "Email অথবা Password ভুল" }, 401);
-    }
-
     const entered = await passwordHash(password, salt);
+
     if (!sameHash(entered, stored)) {
       return response({ error: "Email অথবা Password ভুল" }, 401);
     }
 
-    return await createSession(env, existing);
+    return createSession(env, existing);
   }
 
+  // =====================================
   // GOOGLE LOGIN
-  if ((path === "/api/auth/google" || path === "/v1/auth/google") &&
+  // =====================================
+
+  if (["/api/auth/google", "/v1/auth/google"].includes(path) &&
       method === "POST") {
     const body = await request.json();
 
@@ -599,21 +572,11 @@ async function handle(request, env) {
     const google = await verify.json();
 
     if (google.aud !== GOOGLE_CLIENT_ID ||
-        String(google.email_verified) !== "true" ||
-        !google.sub || !google.email) {
+        String(google.email_verified) !== "true") {
       return response({ error: "Google verification failed" }, 401);
     }
 
     const email = google.email.toLowerCase();
-    const existing = await env.DB.prepare(
-      "SELECT id FROM users WHERE email=?"
-    ).bind(email).first();
-
-    if (existing && existing.id !== google.sub) {
-      return response({
-        error: "এই Email অন্য account-এ ব্যবহার হয়েছে"
-      }, 409);
-    }
 
     const user = {
       id: google.sub,
@@ -629,20 +592,23 @@ async function handle(request, env) {
       name=excluded.name
     `).bind(user.id, user.email, user.name).run();
 
-    return await createSession(env, user);
+    return createSession(env, user);
   }
 
-  // CURRENT USER
-  if ((path === "/api/auth/me" || path === "/v1/auth/me") &&
+  // =====================================
+  // USER / LOGOUT
+  // =====================================
+
+  if (["/api/auth/me", "/v1/auth/me"].includes(path) &&
       method === "GET") {
     const user = await getUser(request, env);
+
     return user
       ? response({ success: true, user })
       : response({ error: "Not logged in" }, 401);
   }
 
-  // LOGOUT
-  if ((path === "/api/auth/logout" || path === "/v1/auth/logout") &&
+  if (["/api/auth/logout", "/v1/auth/logout"].includes(path) &&
       method === "POST") {
     const token = getToken(request);
 
@@ -652,71 +618,102 @@ async function handle(request, env) {
       ).bind(await hash(token)).run();
     }
 
-    return response({ success: true, message: "Logout হয়েছে" });
+    return response({ success: true });
   }
 
-  // MEMORY GET
-  if ((path === "/api/memory" || path === "/v1/memory") &&
-      method === "GET") {
+  // =====================================
+  // MEMORY
+  // =====================================
+
+  if (["/api/memory", "/v1/memory"].includes(path)) {
     const user = await getUser(request, env);
     if (!user) return response({ error: "Login required" }, 401);
 
-    const result = await env.DB.prepare(`
-      SELECT memory_key,memory_value,updated_at
-      FROM memories WHERE user_id=?
-      ORDER BY updated_at DESC
-    `).bind(user.id).all();
+    if (method === "GET") {
+      const result = await env.DB.prepare(`
+        SELECT memory_key,memory_value,updated_at
+        FROM memories WHERE user_id=?
+        ORDER BY updated_at DESC
+      `).bind(user.id).all();
 
-    return response({ success: true, memories: result.results || [] });
-  }
-
-  // MEMORY SAVE
-  if ((path === "/api/memory" || path === "/v1/memory") &&
-      method === "POST") {
-    const user = await getUser(request, env);
-    if (!user) return response({ error: "Login required" }, 401);
-
-    const body = await request.json();
-
-    if (!body.key || typeof body.value !== "string") {
-      return response({ error: "key and value required" }, 400);
+      return response({
+        success: true,
+        memories: result.results || []
+      });
     }
 
-    await env.DB.prepare(`
-      INSERT INTO memories (user_id,memory_key,memory_value)
-      VALUES (?,?,?)
-      ON CONFLICT(user_id,memory_key)
-      DO UPDATE SET
-      memory_value=excluded.memory_value,
-      updated_at=CURRENT_TIMESTAMP
-    `).bind(
-      user.id,
-      String(body.key).slice(0, 200),
-      body.value.slice(0, 5000)
-    ).run();
+    if (method === "POST") {
+      const body = await request.json();
 
-    return response({ success: true, message: "Memory saved" });
-  }
+      if (!body.key || typeof body.value !== "string") {
+        return response({ error: "key and value required" }, 400);
+      }
 
-  // MEMORY DELETE
-  if ((path === "/api/memory" || path === "/v1/memory") &&
-      method === "DELETE") {
-    const user = await getUser(request, env);
-    if (!user) return response({ error: "Login required" }, 401);
-
-    const body = await request.json();
-
-    if (body.key) {
       await env.DB.prepare(`
-        DELETE FROM memories WHERE user_id=? AND memory_key=?
-      `).bind(user.id, body.key).run();
-    } else {
-      await env.DB.prepare(`
-        DELETE FROM memories WHERE user_id=?
-      `).bind(user.id).run();
+        INSERT INTO memories (user_id,memory_key,memory_value)
+        VALUES (?,?,?)
+        ON CONFLICT(user_id,memory_key)
+        DO UPDATE SET
+        memory_value=excluded.memory_value,
+        updated_at=CURRENT_TIMESTAMP
+      `).bind(
+        user.id,
+        String(body.key).slice(0, 200),
+        body.value.slice(0, 5000)
+      ).run();
+
+      return response({ success: true });
     }
 
-    return response({ success: true, message: "Memory deleted" });
+    if (method === "DELETE") {
+      const body = await request.json();
+
+      if (body.key) {
+        await env.DB.prepare(`
+          DELETE FROM memories WHERE user_id=? AND memory_key=?
+        `).bind(user.id, body.key).run();
+      } else {
+        await env.DB.prepare(`
+          DELETE FROM memories WHERE user_id=?
+        `).bind(user.id).run();
+      }
+
+      return response({ success: true });
+    }
+  }
+
+  // =====================================
+  // DAILY PLAN STATUS
+  // =====================================
+
+  if (path === "/v1/plan" && method === "GET") {
+    const user = await getUser(request, env);
+
+    if (!user) {
+      return response({
+        success: true,
+        plan: "guest",
+        dailyLimit: FREE_DAILY_LIMIT
+      });
+    }
+
+    await createTables(env);
+    const date = new Date().toISOString().slice(0, 10);
+
+    const row = await env.DB.prepare(`
+      SELECT requests FROM daily_usage
+      WHERE user_id=? AND usage_date=?
+    `).bind(user.id, date).first();
+
+    const used = Number(row?.requests || 0);
+
+    return response({
+      success: true,
+      plan: "free",
+      used,
+      dailyLimit: FREE_DAILY_LIMIT,
+      remaining: Math.max(0, FREE_DAILY_LIMIT - used)
+    });
   }
 
   if (method !== "POST") {
@@ -725,9 +722,22 @@ async function handle(request, env) {
 
   const body = await request.json();
 
-  // AI CHAT
-  if (path === "/api/chat" || path === "/v1/chat") {
+  // =====================================
+  // CHAT
+  // =====================================
+
+  if (["/api/chat", "/v1/chat"].includes(path)) {
     const user = await getUser(request, env);
+    const usage = await checkFreeUsage(user, env);
+
+    if (!usage.allowed) {
+      return response({
+        error: "আজকের Free AI limit শেষ হয়েছে",
+        plan: "free",
+        dailyLimit: FREE_DAILY_LIMIT
+      }, 429);
+    }
+
     let memory = "";
 
     if (user) {
@@ -743,8 +753,10 @@ async function handle(request, env) {
 
     const history = Array.isArray(body.history)
       ? body.history.slice(-12).map(m =>
-          `${m.role === "assistant" ? "AI" : "User"}: ${String(m.content || "").slice(0, 3000)}`
-        ).join("\n")
+        `${m.role === "assistant" ? "AI" : "User"}: ${
+          String(m.content || "").slice(0, 3000)
+        }`
+      ).join("\n")
       : "";
 
     const prompt = body.message || body.prompt || "";
@@ -756,7 +768,7 @@ async function handle(request, env) {
     const answer = await askAI(
       env,
       `${history}\nব্যবহারকারীর প্রশ্ন: ${prompt}`,
-      `সংরক্ষিত স্মৃতি: ${memory || "নেই"}`
+      `সংরক্ষিত স্মৃতি:\n${memory || "নেই"}`
     );
 
     return response({
@@ -766,11 +778,15 @@ async function handle(request, env) {
       message: answer,
       text: answer,
       content: answer,
+      remaining: usage.remaining,
       user: user ? { name: user.name, email: user.email } : null
     });
   }
 
-  // HSC TUTOR AND AGRICULTURE
+  // =====================================
+  // HSC TUTOR / AGRICULTURE
+  // =====================================
+
   if (path === "/v1/learn") {
     const subject = body.subject === "agriculture"
       ? "বাংলাদেশের কৃষি, ফসল, মাটি ও রোগবালাই"
@@ -779,25 +795,33 @@ async function handle(request, env) {
     const answer = await askAI(
       env,
       body.question || body.prompt,
-      `তুমি ${subject} বিষয়ে শিক্ষক। সহজভাবে ধাপে ধাপে বুঝিয়ে দাও।`
+      `তুমি ${subject} বিষয়ে শিক্ষক।
+সহজভাবে ধাপে ধাপে বুঝিয়ে দাও।
+প্রয়োজনে উদাহরণ ও অনুশীলনী দাও।`
     );
 
     return response({ success: true, answer });
   }
 
-  // CODING ASSISTANT
+  // =====================================
+  // CODING
+  // =====================================
+
   if (path === "/v1/code/review") {
     const answer = await askAI(
       env,
       `কোড:\n${body.code || ""}
 সমস্যা: ${body.prompt || "কোড পরীক্ষা করো"}`,
-      "Bug ও নিরাপত্তা সমস্যা বুঝিয়ে দাও।"
+      "Bug, security সমস্যা এবং সমাধান বুঝিয়ে দাও।"
     );
 
     return response({ success: true, answer });
   }
 
-  // AI AGENT PLANNING
+  // =====================================
+  // AI AGENT
+  // =====================================
+
   if (path === "/v1/agents/run") {
     if (body.requireConfirmation !== true) {
       return response({ error: "Confirmation প্রয়োজন" }, 400);
@@ -807,13 +831,20 @@ async function handle(request, env) {
       env,
       `কাজ: ${body.task}
 ইতিহাস: ${JSON.stringify(body.history || []).slice(0, 8000)}`,
-      "শুধু পরিকল্পনা দাও। বাইরের কোনো action execute করো না।"
+      "কাজটি সম্পন্ন করার ধাপে ধাপে পরিকল্পনা দাও। বাইরের action execute করবে না।"
     );
 
-    return response({ success: true, answer, actionsExecuted: false });
+    return response({
+      success: true,
+      answer,
+      actionsExecuted: false
+    });
   }
 
-  // DOCUMENT ANALYSIS
+  // =====================================
+  // DOCUMENT READING
+  // =====================================
+
   if (path === "/v1/documents") {
     const content = String(body.text || "");
 
@@ -822,7 +853,9 @@ async function handle(request, env) {
     }
 
     if (content.length > 30000) {
-      return response({ error: "ছোট অংশে ভাগ করে পাঠান" }, 413);
+      return response({
+        error: "ডকুমেন্ট ৩০,০০০ অক্ষরের বেশি। ছোট অংশে ভাগ করে পাঠান।"
+      }, 413);
     }
 
     const answer = await askAI(
@@ -831,26 +864,27 @@ async function handle(request, env) {
 প্রশ্ন: ${body.question || body.prompt || "বিশ্লেষণ করো"}
 ডকুমেন্ট:
 ${content}`,
-      "ডকুমেন্টে যা নেই তা বানিয়ে বলবে না।"
+      "ডকুমেন্টে নেই এমন তথ্য বানিয়ে বলবে না।"
     );
 
     return response({ success: true, answer });
   }
 
-  // LIVE INTERNET / NEWS RESEARCH
+  // =====================================
+  // LIVE INTERNET RESEARCH
+  // =====================================
+
   if (path === "/v1/research") {
     const query = String(
       body.query || body.question || body.prompt || ""
     ).trim();
 
     if (!query) {
-      return response({ error: "সার্চ করার প্রশ্ন লিখুন" }, 400);
+      return response({ error: "সার্চ প্রশ্ন লিখুন" }, 400);
     }
 
     if (query.length > 500) {
-      return response({
-        error: "সার্চ প্রশ্ন ৫০০ অক্ষরের মধ্যে দিন"
-      }, 400);
+      return response({ error: "সার্চ প্রশ্ন ৫০০ অক্ষরের মধ্যে দিন" }, 400);
     }
 
     const search = await searchWeb(query);
@@ -859,46 +893,44 @@ ${content}`,
     if (!results.length) {
       return response({
         success: false,
-        error: "কোনো নির্ভরযোগ্য সার্চ ফলাফল পাওয়া যায়নি।",
+        error: "কোনো সার্চ ফলাফল পাওয়া যায়নি",
         details: search.errors
       }, 502);
     }
 
     const sources = results.map((item, index) =>
       `${index + 1}. ${item.title}
-প্রকাশক: ${item.source}
-প্রকাশের সময়: ${item.publishedAt || "সময় পাওয়া যায়নি"}
+Source: ${item.source}
+Date: ${item.publishedAt || "Unknown"}
 URL: ${item.url}
-বিবরণ: ${item.snippet || "বিবরণ পাওয়া যায়নি"}`
+Description: ${item.snippet}`
     ).join("\n\n");
 
     const answer = await askAI(
       env,
-      `ব্যবহারকারীর প্রশ্ন: ${query}
+      `প্রশ্ন: ${query}
 
-সাম্প্রতিক ইন্টারনেট সার্চ ফলাফল:
+সার্চ ফলাফল:
 ${sources}
 
-নির্দেশনা:
-১. শুধু সার্চ ফলাফলের ভিত্তিতে উত্তর দাও।
-২. ফলাফলে নেই এমন খবর বা তারিখ বানিয়ে বলবে না।
-৩. একাধিক খবর থাকলে গুরুত্বপূর্ণ খবরগুলো আলাদা করে বলবে।
-৪. প্রকাশের সময় জানা থাকলে উল্লেখ করবে।
-৫. উৎসের নাম ও URL উল্লেখ করবে।
-৬. তথ্য যথেষ্ট না হলে স্পষ্টভাবে বলবে যে পর্যাপ্ত তথ্য পাওয়া যায়নি।`,
-      "তুমি Bangladesh AI-এর Live Research Assistant। অনুমান করে বর্তমান খবর তৈরি করবে না।"
+শুধু পাওয়া তথ্যের ভিত্তিতে উত্তর দাও।
+উৎসের নাম ও URL উল্লেখ করো।
+কোনো খবর বা তারিখ বানিয়ে বলবে না।`,
+      "তুমি Bangladesh AI Live Research Assistant।"
     );
 
     return response({
       success: true,
       answer,
       results,
-      providerCount: [...new Set(results.map(x => x.source))].length,
       searchErrors: search.errors
     });
   }
 
+  // =====================================
   // IMAGE GENERATION
+  // =====================================
+
   if (path === "/v1/images/generate") {
     if (!body.prompt) {
       return response({ error: "ছবি তৈরির prompt দিন" }, 400);
@@ -926,7 +958,10 @@ ${sources}
     });
   }
 
+  // =====================================
   // IMAGE UNDERSTANDING
+  // =====================================
+
   if (path === "/v1/images/understand") {
     if (!body.image) {
       return response({ error: "ছবি পাওয়া যায়নি" }, 400);
@@ -953,26 +988,67 @@ ${sources}
     });
 
     const answer = textOf(result);
-    if (!answer) throw new Error("ছবির AI থেকে উত্তর পাওয়া যায়নি");
+
+    return response({
+      success: true,
+      answer
+    });
+  }
+
+  // =====================================
+  // IMAGE EDITING
+  // Paid model integration — provider support
+  // must be verified before enabling.
+  // =====================================
+
+  if (path === "/v1/images/edit") {
+    return await runPaidImageEdit(env, body);
+  }
+
+  // =====================================
+  // VIDEO GENERATE / EDIT / EXTEND
+  // Paid model integration — provider support
+  // must be verified before enabling.
+  // =====================================
+
+  if ([
+    "/v1/media/generate",
+    "/v1/media/edit",
+    "/v1/media/extend"
+  ].includes(path)) {
+    if (path.endsWith("/edit")) body.operation = "edit";
+    if (path.endsWith("/extend")) body.operation = "extend";
+
+    return await runVideoAI(env, body);
+  }
+
+  // =====================================
+  // VIDEO TRANSCRIPT SUMMARY
+  // =====================================
+
+  if (path === "/v1/media/summarize") {
+    const content = String(body.text || body.transcript || "");
+
+    if (!content) {
+      return response({
+        error: "ভিডিওর transcript/text পাওয়া যায়নি"
+      }, 400);
+    }
+
+    const answer = await askAI(
+      env,
+      `ভিডিওর transcript:\n${content.slice(0, 30000)}
+প্রশ্ন: ${body.question || "ভিডিওটি সংক্ষেপ করো"}`,
+      "শুধু দেওয়া transcript-এর ভিত্তিতে উত্তর দাও।"
+    );
 
     return response({ success: true, answer });
   }
 
-  // IMAGE EDITING — NOT CONNECTED
-  if (path === "/v1/images/edit") {
-    return response({
-      error: "Image Edit API এখনো যুক্ত হয়নি"
-    }, 501);
-  }
+  // =====================================
+  // VOICE TRANSCRIPTION PLACEHOLDER
+  // =====================================
 
-  // VIDEO AI — NOT CONNECTED
-  if (path === "/v1/media/summarize") {
-    return response({
-      error: "Video processing service এখনো যুক্ত হয়নি"
-    }, 501);
-  }
-
-  // VOICE
   if (path === "/v1/voice/transcribe") {
     if (body.text) {
       return response({
@@ -983,15 +1059,18 @@ ${sources}
     }
 
     return response({
-      error: "Audio transcription API এখনো যুক্ত হয়নি"
+      error: "এই Worker-এ সরাসরি Audio transcription service যুক্ত নেই"
     }, 501);
   }
 
-  return response({ error: "Endpoint not found", path }, 404);
+  return response({
+    error: "Endpoint not found",
+    path
+  }, 404);
 }
 
 // =====================================
-// CLOUDFLARE WORKER ENTRY
+// WORKER ENTRY
 // =====================================
 
 export default {
