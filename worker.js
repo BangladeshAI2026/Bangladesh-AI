@@ -1,4 +1,4 @@
-// Bangladesh AI — Complete Cloudflare Worker v10.0
+// Bangladesh AI — Complete Cloudflare Worker v10.3
 // Required Cloudflare bindings: AI (Workers AI), DB (D1)
 // Optional variables: PAID_FEATURES_ENABLED="false"
 // Existing routes retained; fixes include Agent syntax, non-consuming /v1/plan,
@@ -11,7 +11,7 @@ const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct";
 const ORIGIN = "https://bangladeshai2026.github.io";
 const FREE_DAILY_LIMIT = 50;
-const MAX_DOC_CHARS = 30000;
+const MAX_DOC_CHARS = 120000;
 const MAX_CHAT_CHARS = 30000;
 
 function headers() {
@@ -245,7 +245,7 @@ async function searchWeb(query, category="general") {
 function formatNews(results,count=5) {
   const selected=results.slice(0,count);
   if(!selected.length) return "এই নির্দিষ্ট সময়ের মধ্যে যাচাইযোগ্য খবর পাওয়া যায়নি। কোনো খবর বা তারিখ বানিয়ে দেখানো হচ্ছে না।";
-  return "সার্চে পাওয়া যাচাইযোগ্য খবর:\\n\\n"+selected.map((x,i)=>`${i+1}. ${x.title}\\nউৎস: ${x.source}\\nপ্রকাশ: ${x.publishedBangla}\\n${x.snippet?"সংক্ষেপ: "+x.snippet+"\\n":""}লিংক: ${x.url}`).join("\\n\\n");
+  return "সার্চে পাওয়া যাচাইযোগ্য খবর:\n\n"+selected.map((x,i)=>`${i+1}. ${x.title}\nউৎস: ${x.source}\nপ্রকাশ: ${x.publishedBangla}\n${x.snippet?"সংক্ষেপ: "+x.snippet+"\n":""}লিংক: ${x.url}`).join("\n\n");
 }
 function b64Bytes(data) {
   const raw=String(data||"").replace(/^data:[^,]*,/,"");
@@ -275,7 +275,7 @@ async function handle(req,env) {
   const url=new URL(req.url),path=url.pathname,method=req.method;
   if(method==="OPTIONS") return new Response(null,{status:204,headers:headers()});
   if(path==="/"&&method==="GET") return response({
-    status:"online",app:"Bangladesh AI",version:"10.2",database:Boolean(env.DB),workersAI:Boolean(env.AI),paidFeaturesEnabled:paidEnabled(env),
+    status:"online",app:"Bangladesh AI",version:"10.3",database:Boolean(env.DB),workersAI:Boolean(env.AI),paidFeaturesEnabled:paidEnabled(env),
     searchProviders:["Google News Bangla","Google News English","Bing News","DuckDuckGo","GDELT","Bangladesh RSS"],
     features:["AI Chat","Live Web Research","Bangladesh News Search","D1 Login","Google Login","User-controlled Memory","Chat History Context","HSC Tutor","Agriculture Assistant","Job Search","Coding Assistant","AI Agent Planning","PDF Text Analysis","Image Generation","Image Understanding"]
   });
@@ -398,16 +398,17 @@ async function handle(req,env) {
       const saved=await env.DB.prepare("SELECT memory_key,memory_value FROM memories WHERE user_id=? ORDER BY updated_at DESC LIMIT 30").bind(user.id).all();
       memory=(saved.results||[]).map(x=>x.memory_key+": "+x.memory_value).join("\n").slice(0,12000);
     }
-    const history=Array.isArray(body.history)?body.history.slice(-12).map(x=>(x.role==="assistant"?"AI":"User")+": "+String(x.content||"").slice(0,2500)).join("\n"):"";
+    const hist=body.history||body.messages||body.chatHistory||[];
+    const history=Array.isArray(hist)?hist.slice(-12).map(x=>(["assistant","ai","bot"].includes(String(x.role||x.type).toLowerCase())?"AI":"User")+": "+String(x.content||x.text||x.message||"").slice(0,2500)).join("\n"):"";
     const extra=memory?"ব্যবহারকারীর নিজে সংরক্ষণ করা তথ্য:\n"+memory:"ব্যবহারকারীর কোনো সংরক্ষিত ব্যক্তিগত তথ্য নেই; পরিচয় অনুমান করবে না।";
     const answer=await askAI(env,(history?"আগের কথোপকথন:\n"+history+"\n\n":"")+"ব্যবহারকারীর প্রশ্ন:\n"+prompt,extra);
-    return response({success:true,answer,reply:answer,message:answer,text:answer,content:answer,mode:"free",usage:{used:usage.used,limit:usage.limit,remaining:Math.max(0,usage.limit-usage.used)},user:user?{name:user.name,email:user.email}:null});
+    return response({success:true,response:answer,answer,reply:answer,message:answer,text:answer,content:answer,mode:"free",usage:{used:usage.used,limit:usage.limit,remaining:Math.max(0,usage.limit-usage.used)},user:user?{name:user.name,email:user.email}:null});
   }
   if(path==="/v1/learn") {
     await requireAI(env);
     const q=String(body.question||body.prompt||"").trim();
     if(!q) return response({error:"প্রশ্ন লিখুন"},400);
-    const subject=body.subject==="agriculture"?"বাংলাদেশের কৃষি, ফসল, মাটি, সার, সেচ ও রোগবালাই":"বাংলাদেশের HSC পাঠ্যক্রম";
+    const subject=["agriculture","কৃষি"].includes(String(body.subject||body.mode).toLowerCase())?"বাংলাদেশের কৃষি, ফসল, মাটি, সার, সেচ ও রোগবালাই":"বাংলাদেশের HSC পাঠ্যক্রম";
     const answer=await askAI(env,q,`তুমি ${subject} বিষয়ে একজন সহায়ক শিক্ষক। ধাপে ধাপে সহজ ভাষায় বুঝিয়ে দাও, উদাহরণ দাও, প্রয়োজনে অনুশীলনী ও উত্তর দাও। ভুল তথ্য নিশ্চিতভাবে বলবে না।`);
     return response({success:true,answer});
   }
@@ -433,15 +434,19 @@ async function handle(req,env) {
     await requireAI(env);
     const content=String(body.text||"");
     if(!content.trim()) return response({error:"Document text পাওয়া যায়নি"},400);
-    if(content.length>MAX_DOC_CHARS) return response({error:"সর্বোচ্চ ৩০,০০০ অক্ষর পাঠান। বড় PDF ভাগ করে পাঠাতে হবে।"},413);
-    const answer=await askAI(env,`ফাইল: ${String(body.filename||"document").slice(0,200)}\nপ্রশ্ন:\n${String(body.question||body.prompt||"ডকুমেন্ট বিশ্লেষণ করো")}\nডকুমেন্ট:\n${content}`,"ডকুমেন্টে নেই এমন তথ্য বানিয়ে বলবে না। প্রয়োজন হলে পৃষ্ঠা/অংশের উল্লেখ চাইবে।");
+    if(content.length>MAX_DOC_CHARS) return response({error:"সর্বোচ্চ ১২০,০০০ অক্ষর পাঠান। বড় PDF ভাগ করে পাঠাতে হবে।"},413);
+    const question=String(body.question||body.prompt||"ডকুমেন্ট বিশ্লেষণ করো");
+    const chunks=content.match(/[\s\S]{1,20000}/g)||[];
+    const parts=[];
+    for(let i=0;i<chunks.length;i++){parts.push(await askAI(env,`অংশ ${i+1}/${chunks.length}। প্রশ্ন: ${question}\n${chunks[i]}`,"শুধু এই অংশের প্রাসঙ্গিক তথ্য দাও; না থাকলে তা বলো।"));}
+    const answer=parts.length===1?parts[0]:await askAI(env,`প্রশ্ন: ${question}\nঅংশভিত্তিক বিশ্লেষণ:\n${parts.join("\n\n").slice(0,24000)}`,"শুধু প্রদত্ত অংশগুলোর তথ্য থেকে উত্তর দাও।");
     return response({success:true,answer});
   }
   if(path==="/v1/images/generate") {
     await requireAI(env);
     if(!body.prompt) return response({error:"ছবি তৈরির prompt দিন"},400);
     const r=await env.AI.run(IMAGE_MODEL,{prompt:String(body.prompt).slice(0,2000)});
-    const img=r?.image||r?.result?.image||r;
+    const img=r?.image||r?.result?.image||r?.result?.response||r?.response||r;
     let bytes=null;
     if(img instanceof Response) bytes=new Uint8Array(await img.arrayBuffer());
     else if(typeof img==="string") return response({success:true,imageUrl:img.startsWith("data:")?img:"data:image/png;base64,"+img,answer:"ছবি তৈরি হয়েছে"});
