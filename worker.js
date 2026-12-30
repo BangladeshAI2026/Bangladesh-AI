@@ -255,12 +255,13 @@ async function gdeltSearch(q){
 
 async function searchWeb(query){
  const q=query;
+ const bd=isBangladeshNewsQuery(q);
 
  const jobs=[
   ["Google News Bangla",()=>rssSearch(
    "https://news.google.com/rss/search?"+
    new URLSearchParams({
-    q:isBangladeshNewsQuery(q)?q+" Bangladesh":q,
+    q:bd?q+" বাংলাদেশ":q,
     hl:"bn",gl:"BD",ceid:"BD:bn"
    }),"Google News"
   )],
@@ -309,6 +310,19 @@ async function searchWeb(query){
    return out;
   }]
  ];
+
+ if(bd){
+  jobs.unshift(
+   ["Prothom Alo",()=>rssSearch(
+    "https://www.prothomalo.com/feed/",
+    "Prothom Alo"
+   )],
+   ["The Daily Star",()=>rssSearch(
+    "https://www.thedailystar.net/top-news/rss.xml",
+    "The Daily Star"
+   )]
+  );
+ }
 
  const settled=await Promise.allSettled(jobs.map(x=>x[1]()));
  const results=[];
@@ -395,8 +409,8 @@ async function handle(req,env){
   return response({
    status:"online",
    app:"Bangladesh AI",
-   version:"6.1",
-   search:"Google News, Bing, DuckDuckGo, GDELT",
+   version:"6.2",
+   search:"Google News, Bing, DuckDuckGo, GDELT, Bangladesh RSS",
    paidFeaturesEnabled:paidEnabled(env)
   });
  }
@@ -765,17 +779,31 @@ URL: ${x.url}
 বিবরণ: ${x.snippet||"বিবরণ পাওয়া যায়নি"}`
   ).join("\n\n");
 
-  const answer=await askAI(
-   env,
-   `ব্যবহারকারীর প্রশ্ন: ${q}
-সার্চ ফলাফল:
-${sources}
+  let answer="";
 
-শুধু ফলাফলের ভিত্তিতে উত্তর দাও।
+  try{
+   answer=await askAI(
+    env,
+    `ব্যবহারকারীর প্রশ্ন: ${q}
+সার্চ ফলাফল:
+${sources.slice(0,9000)}
+
+শুধু পাওয়া ফলাফলের ভিত্তিতে উত্তর দাও।
 তথ্য বা তারিখ বানাবে না।
 উৎস ও URL উল্লেখ করো।`,
-   "তুমি Bangladesh AI Live Research Assistant।"
-  );
+    "তুমি Bangladesh AI Live Research Assistant।"
+   );
+  }catch(e){
+   console.error("SEARCH_AI_ERROR:",e.message);
+
+   answer="সর্বশেষ পাওয়া তথ্য:\n\n"+
+   results.slice(0,5).map((x,i)=>
+    `${i+1}. ${x.title}\n`+
+    `উৎস: ${x.source}\n`+
+    `প্রকাশ: ${x.publishedAt||"সময় পাওয়া যায়নি"}\n`+
+    `${x.url}`
+   ).join("\n\n");
+  }
 
   return response({
    success:true,
