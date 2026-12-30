@@ -5,12 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b1412">
 <title>Bangladesh AI</title>
-
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-
 <style>
 :root{color-scheme:dark;--bg:#0b1412;--panel:#12221e;--panel2:#1b3029;--line:#29483e;--green:#16a34a;--muted:#a8c8b7}
 *{box-sizing:border-box}
@@ -28,7 +26,7 @@ header p{font-size:11px;color:var(--muted);margin:4px 0 0}
 .message a{color:#86efac;overflow-wrap:anywhere}
 .sources{margin-top:12px;padding-top:9px;border-top:1px solid var(--line)}
 .sources strong{display:block;margin-bottom:7px;color:#86efac}
-.source{display:block;padding:8px;margin:6px 0;background:#203a30;border-radius:8px;text-decoration:none}
+.source{display:block;padding:8px;margin:6px 0;background:#203a30;border-radius:8px;text-decoration:none;color:#fff}
 .source small{display:block;color:#b7d9c8;margin-top:4px}
 .controls{padding:9px;background:var(--panel);border-top:1px solid var(--line);position:relative}
 .composer{display:flex;gap:7px;background:#21342e;border-radius:24px;padding:7px;align-items:end}
@@ -49,25 +47,16 @@ input[type=file]{display:none}
 #authPanel{display:none;padding:10px;background:#172b24;border:1px solid var(--line);border-radius:12px;margin:6px 0}
 #authPanel input{display:block;width:100%;padding:10px;margin:6px 0;border:1px solid var(--line);border-radius:8px;background:#0b1412;color:white}
 small.note{color:var(--muted);font-size:11px}
-#googleLogin{background:#ffffff;color:#222;font-weight:bold;width:100%;padding:12px;border-radius:10px;margin-top:8px}
+#googleLogin{background:#fff;color:#222;font-weight:bold;width:100%;padding:12px;border-radius:10px;margin-top:8px}
 </style>
 </head>
-
 <body>
 <header>
-<div class="brand">
-<div class="logo">B</div>
-<div>
-<h1>Bangladesh AI</h1>
-<p>স্মার্ট বাংলাদেশের জন্য স্মার্ট AI</p>
-</div>
-</div>
+<div class="brand"><div class="logo">B</div><div><h1>Bangladesh AI</h1><p>স্মার্ট বাংলাদেশের জন্য স্মার্ট AI</p></div></div>
 <button class="round" title="নতুন চ্যাট" onclick="newChat()">＋</button>
 </header>
 
-<div id="chat">
-<div class="message ai">আসসালামু আলাইকুম! আমি Bangladesh AI। কীভাবে সাহায্য করতে পারি?</div>
-</div>
+<div id="chat"><div class="message ai">আসসালামু আলাইকুম! আমি Bangladesh AI। কীভাবে সাহায্য করতে পারি?</div></div>
 
 <div class="controls">
 <div id="menu">
@@ -103,14 +92,13 @@ small.note{color:var(--muted);font-size:11px}
 <button onclick="auth('login')">Login</button>
 <button onclick="auth('logout')">Logout</button>
 </div>
-<small class="note">Google অথবা Email দিয়ে Login করুন।</small>
+<small class="note" id="accountInfo">Google অথবা Email দিয়ে Login করুন।</small>
 </div>
 
 <img id="preview" alt="নির্বাচিত ছবি">
 <div id="fileInfo"></div>
 <div id="modeTag">মোড: সাধারণ AI Chat</div>
 <div id="status">Bangladesh AI প্রস্তুত</div>
-
 <input type="file" id="imageFile" accept="image/*">
 <input type="file" id="docFile" accept=".pdf,.docx,.xlsx,.xls">
 <input type="file" id="videoFile" accept="video/*">
@@ -124,56 +112,62 @@ small.note{color:var(--muted);font-size:11px}
 </div>
 
 <script>
+"use strict";
+
 const DEFAULT_API="https://bangladesh-ai-backend.mdantor4951.workers.dev";
 const GOOGLE_CLIENT_ID="980156306366-eu19st1m3o8950jjmtt8mgu2eal0uv5i.apps.googleusercontent.com";
+const HISTORY_KEY="bangladeshAIHistory";
+const TOKEN_KEY="bangladeshAIToken";
+const API_KEY="bangladeshAIBackend";
+const APP_VERSION_KEY="bangladeshAIFrontendVersion";
+const FRONTEND_VERSION="11.0";
 
-let API=localStorage.getItem("bangladeshAIBackend")||DEFAULT_API;
+let API=localStorage.getItem(API_KEY)||DEFAULT_API;
+let mode="normal",history=[],selectedImage=null,selectedVideo=null;
+let documentText="",documentLabel="",lastAnswer="",busy=false,googleReady=false;
+let account=null,accountMemory=[],memoryLoaded=false;
 
 const chat=document.getElementById("chat");
 const input=document.getElementById("question");
 const statusEl=document.getElementById("status");
 const menu=document.getElementById("menu");
 
-const HISTORY_KEY="bangladeshAIHistory";
-const MEMORY_KEY="bangladeshAIPersonalMemory";
-
-const MAX_DOCUMENT_CHARS=500000;
-const DOCUMENT_CHUNK_SIZE=18000;
-
-let mode="normal";
-let history=[];
-let selectedImage=null;
-let selectedVideo=null;
-let documentText="";
-let documentLabel="";
-let lastAnswer="";
-let busy=false;
-let googleReady=false;
-
 const modeNames={
-normal:"সাধারণ AI Chat",
-research:"Web Research",
-image_generate:"ছবি তৈরি",
-image_edit:"ছবি এডিট",
-voice:"Voice / Audio",
-hsc:"HSC AI Tutor",
-agriculture:"কৃষি AI Assistant",
-jobs:"চাকরি খোঁজা",
-coding:"Coding Assistant",
-agent:"AI Agent",
-translate:"অনুবাদ",
-summary:"সংক্ষেপ"
+normal:"সাধারণ AI Chat",research:"Web Research",image_generate:"ছবি তৈরি",
+image_edit:"ছবি এডিট",voice:"Voice / Audio",hsc:"HSC AI Tutor",
+agriculture:"কৃষি AI Assistant",jobs:"চাকরি খোঁজা",coding:"Coding Assistant",
+agent:"AI Agent",translate:"অনুবাদ",summary:"সংক্ষেপ"
 };
 
 function setStatus(t){statusEl.textContent=t}
 function toggleMenu(){menu.style.display=menu.style.display==="block"?"none":"block"}
 function closeMenu(){menu.style.display="none"}
-
 function setMode(m){
 mode=m;
 document.getElementById("modeTag").textContent="মোড: "+(modeNames[m]||m);
 closeMenu();
-setStatus(m==="research"?"Live Web Research মোড নির্বাচন করা হয়েছে":m==="jobs"?"চাকরি খোঁজার মোড নির্বাচন করা হয়েছে":"মোড পরিবর্তন হয়েছে");
+setStatus("মোড পরিবর্তন হয়েছে");
+}
+
+function token(){return localStorage.getItem(TOKEN_KEY)||""}
+
+async function api(path,payload=null,method="POST"){
+const ctrl=new AbortController();
+const timer=setTimeout(()=>ctrl.abort(),120000);
+try{
+const headers={
+...(payload!==null?{"Content-Type":"application/json"}:{}),
+...(token()?{Authorization:"Bearer "+token()}:{})
+};
+const options={method,headers,signal:ctrl.signal};
+if(payload!==null)options.body=JSON.stringify(payload);
+const res=await fetch(API+path,options);
+const raw=await res.text();
+let data;
+try{data=raw?JSON.parse(raw):{}}catch(e){throw Error("Server JSON দেয়নি (HTTP "+res.status+")")}
+if(!res.ok)throw Error(data.error||data.message||data.details||"HTTP "+res.status);
+return data;
+}finally{clearTimeout(timer)}
 }
 
 function addMessage(t,who="ai"){
@@ -198,22 +192,18 @@ try{
 const url=new URL(item.url);
 if(!["http:","https:"].includes(url.protocol))return;
 const a=document.createElement("a");
-a.className="source";
-a.href=url.href;
-a.target="_blank";
-a.rel="noopener noreferrer";
-a.textContent=item.title||url.hostname;
+a.className="source";a.href=url.href;a.target="_blank";
+a.rel="noopener noreferrer";a.textContent=item.title||url.hostname;
 const small=document.createElement("small");
 small.textContent=item.snippet||url.hostname;
-a.appendChild(small);
-wrap.appendChild(a);
+a.appendChild(small);wrap.appendChild(a);
 }catch(e){}
 });
 if(wrap.children.length>1)container.appendChild(wrap);
 }
 
 function needsLiveSearch(q){
-return /সর্বশেষ|সাম্প্রতিক|আজকের|আজকে|আজকের খবর|আজকের সংবাদ|আজকের নিউজ|তাজা খবর|বর্তমান খবর|সাম্প্রতিক খবর|এই মুহূর্তে|আজ কী|আজ কি|কবে হবে|চলতি খবর|latest|breaking news|today'?s news|current news|recent news|live news|news today|latest update/i.test(q);
+return /সর্বশেষ|সাম্প্রতিক|আজকের|আজকে|আজকের খবর|আজকের সংবাদ|আজকের নিউজ|তাজা খবর|বর্তমান খবর|এই মুহূর্তে|আজ কী|আজ কি|কবে হবে|চলতি খবর|latest|breaking news|today'?s news|current news|recent news|live news|news today|latest update/i.test(q);
 }
 
 function saveHistory(){
@@ -238,40 +228,110 @@ lastAnswer=[...history].reverse().find(x=>x.role==="assistant")?.content||"";
 }catch(e){}
 }
 
-function getMemory(){
+/* নতুন সংস্করণে পুরোনো ভুল কথোপকথন একবার সরিয়ে দেওয়া */
+function migrateOldHistory(){
 try{
-const m=JSON.parse(localStorage.getItem(MEMORY_KEY)||"{}");
-return{name:m.name||"",facts:Array.isArray(m.facts)?m.facts.slice(-30):[]};
-}catch(e){return{name:"",facts:[]}}
+const old=localStorage.getItem(APP_VERSION_KEY);
+if(old!==FRONTEND_VERSION){
+localStorage.removeItem(HISTORY_KEY);
+history=[];
+localStorage.setItem(APP_VERSION_KEY,FRONTEND_VERSION);
+}
+}catch(e){}
 }
 
-function clearMemory(){
+function memoryText(){
+return accountMemory.map(x=>x.memory_key+": "+x.memory_value).join("\n");
+}
+
+async function refreshAccountData(showMessage=false){
+if(!token()){
+account=null;accountMemory=[];memoryLoaded=false;
+document.getElementById("accountInfo").textContent="Login করলে ব্যক্তিগত Memory Account-এ সংরক্ষিত হবে।";
+return false;
+}
+try{
+const me=await api("/v1/auth/me",null,"GET");
+account=me.user||null;
+const result=await api("/v1/memory",null,"GET");
+accountMemory=Array.isArray(result.memories)?result.memories:[];
+memoryLoaded=true;
+document.getElementById("accountInfo").textContent=
+account?("Login: "+(account.email||account.name||"Account")+" | Memory: "+accountMemory.length+"টি"):"Login করা নেই";
+if(showMessage)addMessage("Account Memory Database থেকে লোড হয়েছে।");
+return true;
+}catch(e){
+account=null;accountMemory=[];memoryLoaded=false;
+setStatus("Account/Memory লোড হয়নি: "+e.message);
+return false;
+}
+}
+
+async function saveMemory(key,value){
+if(!token())throw Error("Memory সংরক্ষণ করতে আগে Login করুন");
+const result=await api("/v1/memory",{key,value},"POST");
+if(result.success===false)throw Error(result.error||"Memory Save হয়নি");
+await refreshAccountData(false);
+return true;
+}
+
+async function deleteAllAccountMemory(){
+if(!token())throw Error("Memory মুছতে আগে Login করুন");
+const result=await api("/v1/memory",{},"DELETE");
+if(result.success===false)throw Error(result.error||"Memory Delete হয়নি");
+accountMemory=[];
+memoryLoaded=true;
+}
+
+function isMemoryCorrectionRequest(q){
+return /memory|মেমরি|মেমোরি/i.test(q)&&
+/সংশোধন|পরিবর্তন|ঠিক করো|মুছে|ভুল তথ্য|নাম.*antor|antor/i.test(q);
+}
+
+async function handleMemoryCorrection(q){
+if(!isMemoryCorrectionRequest(q))return false;
+if(!token())throw Error("Account Memory পরিবর্তন করতে আগে Login করুন");
+
+const hasCorrectName=/ekrami\s*ahmed\s*\(?antor\)?|একরামি আহমেদ/i.test(q);
+if(!hasCorrectName){
+throw Error("সঠিক নামটি লিখে Memory সংশোধনের অনুরোধ দিন।");
+}
+
+/* আগের ভুল Memory সরিয়ে সঠিক নামটি D1-এ রাখা */
+await deleteAllAccountMemory();
+await saveMemory("profile","ব্যবহারকারীর সঠিক নাম Ekrami Ahmed (Antor)। তাকে Antu বা অন্তু বলা যাবে না। ব্যবহারকারীর অনুমতি ছাড়া পরিবার, পেশাগত লক্ষ্য বা অন্য ব্যক্তিগত তথ্য অনুমান করে বলা যাবে না।");
+return true;
+}
+
+async function clearMemory(){
 closeMenu();
-if(confirm("এই ডিভাইসের Personal Memory মুছবেন?")){
-localStorage.removeItem(MEMORY_KEY);
-addMessage("এই ডিভাইসের Personal Memory মুছে দেওয়া হয়েছে।");
+if(!token()){
+setStatus("Account Memory মুছতে আগে Login করুন");
+return;
 }
+if(!confirm("এই Account-এর Cloudflare Database-এ থাকা সব Personal Memory মুছবেন?"))return;
+try{
+await deleteAllAccountMemory();
+addMessage("এই Account-এর Personal Memory Database থেকে মুছে দেওয়া হয়েছে।");
+setStatus("Account Memory Delete সফল");
+}catch(e){setStatus("Memory Delete সমস্যা: "+e.message)}
 }
+
 function clearChat(){
 closeMenu();
-if(!confirm("এই ডিভাইসের chat history মুছবেন?"))return;
-history=[];
-localStorage.removeItem(HISTORY_KEY);
-chat.textContent="";
-lastAnswer="";
-addMessage("নতুন চ্যাট শুরু হলো।");
+if(!confirm("এই ডিভাইসের Chat History মুছবেন?"))return;
+history=[];localStorage.removeItem(HISTORY_KEY);
+chat.textContent="";lastAnswer="";
+addMessage("নতুন চ্যাট শুরু হলো। Personal Memory মুছবে না।");
 }
 function newChat(){
-history=[];
-saveHistory();
-chat.textContent="";
+history=[];saveHistory();chat.textContent="";
 addMessage("আসসালামু আলাইকুম! নতুন চ্যাট শুরু হয়েছে।");
 }
 function exportChat(){
 closeMenu();
 const b=new Blob([history.map(x=>(x.role==="user"?"আপনি":"Bangladesh AI")+":\n"+x.content).join("\n\n")],{type:"text/plain;charset=utf-8"});
-const u=URL.createObjectURL(b);
-const a=document.createElement("a");
+const u=URL.createObjectURL(b),a=document.createElement("a");
 a.href=u;a.download="Bangladesh-AI-chat.txt";a.click();
 URL.revokeObjectURL(u);
 }
@@ -282,14 +342,10 @@ document.getElementById(type==="image"?"imageFile":type==="video"?"videoFile":"d
 }
 
 function resetAttachments(){
-selectedImage=null;
-selectedVideo=null;
-documentText="";
-documentLabel="";
+selectedImage=null;selectedVideo=null;documentText="";documentLabel="";
 const p=document.getElementById("preview");
 if(p.src.startsWith("blob:"))URL.revokeObjectURL(p.src);
-p.removeAttribute("src");
-p.style.display="none";
+p.removeAttribute("src");p.style.display="none";
 document.getElementById("fileInfo").textContent="";
 ["imageFile","docFile","videoFile"].forEach(id=>document.getElementById(id).value="");
 }
@@ -309,214 +365,115 @@ resetAttachments();
 if(f.size>50*1024*1024){setStatus("ভিডিও সর্বোচ্চ ৫০ MB");return}
 selectedVideo=f;
 document.getElementById("fileInfo").textContent=f.name;
-setStatus("ভিডিও প্রস্তুত। এখন ভিডিও সম্পর্কে প্রশ্ন করুন।");
+setStatus("ভিডিও নির্বাচন হয়েছে। Backend-এ ভিডিও বিশ্লেষণ সীমিত থাকতে পারে।");
 };
 
-/* বড় ডকুমেন্ট পড়ার নতুন ব্যবস্থা */
 document.getElementById("docFile").onchange=async e=>{
 const f=e.target.files[0];if(!f)return;
 resetAttachments();
-
-if(f.size>25*1024*1024){
-setStatus("ফাইল সর্বোচ্চ ২৫ MB");
-return;
-}
-
+if(f.size>25*1024*1024){setStatus("ফাইল সর্বোচ্চ ২৫ MB");return}
 documentLabel=f.name;
-
 try{
 const ext=f.name.split(".").pop().toLowerCase();
-
 if(ext==="pdf"){
 pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
 let parts=[];
-
 for(let n=1;n<=pdf.numPages;n++){
 setStatus("PDF পড়া হচ্ছে: পৃষ্ঠা "+n+"/"+pdf.numPages);
-const page=await pdf.getPage(n);
-const tc=await page.getTextContent();
+const page=await pdf.getPage(n),tc=await page.getTextContent();
 parts.push("পৃষ্ঠা "+n+": "+tc.items.map(x=>x.str).join(" "));
-
-if(parts.join("\n").length>MAX_DOCUMENT_CHARS){
-throw Error("PDF-এর লেখা ৫ লাখ অক্ষরের বেশি। ছোট ফাইল ব্যবহার করুন।");
-}
+if(parts.join("\n").length>500000)throw Error("PDF-এর লেখা ৫ লাখ অক্ষরের বেশি।");
 }
 documentText=parts.join("\n\n");
-
 }else if(ext==="docx"){
 const r=await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()});
 documentText=r.value||"";
-
 }else if(ext==="xlsx"||ext==="xls"){
 const wb=XLSX.read(await f.arrayBuffer(),{type:"array"});
 documentText=wb.SheetNames.map(n=>"শিট: "+n+"\n"+XLSX.utils.sheet_to_csv(wb.Sheets[n])).join("\n\n");
-
-}else{
-throw Error("অসমর্থিত ফাইল");
-}
-
+}else throw Error("অসমর্থিত ফাইল");
 if(!documentText.trim())throw Error("পাঠযোগ্য লেখা পাওয়া যায়নি; স্ক্যান PDF-এর জন্য OCR প্রয়োজন");
-if(documentText.length>MAX_DOCUMENT_CHARS)throw Error("ফাইলের লেখা ৫ লাখ অক্ষরের বেশি।");
-
-document.getElementById("fileInfo").textContent=
-f.name+" — "+documentText.length.toLocaleString()+" অক্ষর";
-
+if(documentText.length>500000)throw Error("ফাইলের লেখা ৫ লাখ অক্ষরের বেশি।");
+document.getElementById("fileInfo").textContent=f.name+" — "+documentText.length.toLocaleString()+" অক্ষর";
 setStatus("ডকুমেন্ট প্রস্তুত। এখন প্রশ্ন করুন।");
-
-}catch(err){
-documentText="";
-documentLabel="";
-setStatus("ফাইল পড়া যায়নি: "+err.message);
-}
+}catch(err){documentText="";documentLabel="";setStatus("ফাইল পড়া যায়নি: "+err.message)}
 };
 
 async function fileBase64(file){
 return new Promise((resolve,reject)=>{
 const r=new FileReader();
 r.onload=()=>resolve(String(r.result).split(",")[1]);
-r.onerror=reject;
-r.readAsDataURL(file);
-}
-
-);
-}
-
-async function api(path,payload){
-const ctrl=new AbortController();
-const timer=setTimeout(()=>ctrl.abort(),120000);
-try{
-const token=localStorage.getItem("bangladeshAIToken");
-const res=await fetch(API+path,{
-method:"POST",
-headers:{
-"Content-Type":"application/json",
-...(token?{Authorization:"Bearer "+token}:{})
-},
-body:JSON.stringify(payload),
-signal:ctrl.signal
+r.onerror=reject;r.readAsDataURL(file);
 });
-const raw=await res.text();
-let data;
-try{data=JSON.parse(raw)}catch(e){throw Error("Server JSON দেয়নি (HTTP "+res.status+")")}
-if(!res.ok)throw Error(data.error||data.message||data.details||"HTTP "+res.status);
-return data;
-}finally{clearTimeout(timer)}
 }
 
 function responseText(d){
-return d.reply??d.answer??d.response??d.result??d.text??JSON.stringify(d);
+return d.reply??d.answer??d.response??d.result??d.text??d.content??JSON.stringify(d);
 }
 
 function buildPrompt(q){
 const instructions={
-normal:"সহজ বাংলায় উত্তর দাও।",
+normal:"সহজ বাংলায় উত্তর দাও। ব্যক্তিগত তথ্য অনুমান করবে না।",
 hsc:"বাংলাদেশের HSC শিক্ষক হিসেবে ধাপে ধাপে ব্যাখ্যা, উদাহরণ ও অনুশীলনী দাও।",
-agriculture:"বাংলাদেশের কৃষি সহকারী হিসেবে ফসল, মাটি, আবহাওয়া ও রোগবালাই বিষয়ে সতর্ক পরামর্শ দাও; নিশ্চিত না হলে কৃষি কর্মকর্তার পরামর্শ নিতে বলো।",
+agriculture:"বাংলাদেশের কৃষি সহকারী হিসেবে ফসল, মাটি, আবহাওয়া ও রোগবালাই বিষয়ে সতর্ক পরামর্শ দাও। নিশ্চিত না হলে কৃষি কর্মকর্তার পরামর্শ নিতে বলো।",
 coding:"নিরাপদ ও ব্যাখ্যাসহ কোড দাও।",
-agent:"কাজকে ধাপে ভাগ করো। বাহ্যিক কোনো কাজের আগে ব্যবহারকারীর স্পষ্ট অনুমতি নাও; কাজ সম্পন্ন হয়েছে বলে মিথ্যা দাবি করো না।",
+agent:"কাজকে ধাপে ভাগ করো। বাহ্যিক কোনো কাজের আগে ব্যবহারকারীর স্পষ্ট অনুমতি নাও।",
 translate:"অর্থ অক্ষুণ্ণ রেখে অনুবাদ করো।",
 summary:"মূল তথ্য বাদ না দিয়ে সংক্ষেপ করো।",
 voice:"বাংলা ও ইংরেজি অডিও/ভয়েসের কাজে সহায়তা করো।"
 };
 return "তুমি Bangladesh AI, একটি Bangla-first AI assistant. "+
 (instructions[mode]||instructions.normal)+
-"\nPersonal memory (user-controlled local browser data): "+
-JSON.stringify(getMemory())+
-"\nপ্রতিষ্ঠাতা সম্পর্কে সরাসরি জিজ্ঞেস করলে বলবে Ekrami Ahmed (Antor)।"+
+"\nব্যক্তিগত তথ্যের জন্য কেবল Login করা Account-এর Database Memory ব্যবহার করবে। Database-এ তথ্য না থাকলে বলবে জানা নেই। পুরোনো কথোপকথন থেকে ব্যক্তিগত তথ্য অনুমান করবে না।"+
+"\nপ্রতিষ্ঠাতা সম্পর্কে সরাসরি জিজ্ঞেস করলে বলবে Ekrami Ahmed (Antor)। নিজে থেকে প্রতিষ্ঠাতার নাম বলবে না।"+
 "\n\nপ্রশ্ন: "+q;
 }
 
-/* প্রতিটি ছোট অংশ আলাদা করে Backend-এ পাঠানো */
 async function processLargeDocument(question){
 const chunks=[];
-for(let i=0;i<documentText.length;i+=DOCUMENT_CHUNK_SIZE){
-chunks.push(documentText.slice(i,i+DOCUMENT_CHUNK_SIZE));
-}
-
+for(let i=0;i<documentText.length;i+=18000)chunks.push(documentText.slice(i,i+18000));
 if(!chunks.length)throw Error("ডকুমেন্টে পড়ার মতো লেখা নেই");
-
 const notes=[];
 for(let i=0;i<chunks.length;i++){
 setStatus("ডকুমেন্ট বিশ্লেষণ: অংশ "+(i+1)+"/"+chunks.length);
-
-const prompt=
-"তুমি Bangladesh AI-এর ডকুমেন্ট বিশ্লেষক। নিচের ডকুমেন্টের এই অংশটি মনোযোগ দিয়ে পড়ো। "+
-"ব্যবহারকারীর প্রশ্ন: "+(question||"ডকুমেন্টটির মূল বিষয়বস্তু বুঝিয়ে দাও")+
-"\nএই অংশ থেকে প্রশ্নের সঙ্গে সম্পর্কিত তথ্য, নাম, তারিখ, সংখ্যা, সংজ্ঞা ও গুরুত্বপূর্ণ বক্তব্য সংক্ষেপে সংগ্রহ করো। "+
-"তথ্য বানাবে না। এই অংশে উত্তর না থাকলে সেটি বলবে। সর্বোচ্চ ৪৫০ শব্দে নোট তৈরি করো।"+
-"\n\nডকুমেন্টের নাম: "+documentLabel+
-"\nঅংশ "+(i+1)+" / "+chunks.length+
-"\n\n"+chunks[i];
-
-const r=await api("/v1/documents",{
-question:question||"এই অংশের মূল বিষয়গুলো বের করো",
-prompt:prompt,
-filename:documentLabel+" — অংশ "+(i+1),
-text:chunks[i]
-});
-
-if(r.success===false)throw Error(r.error||r.message||"ডকুমেন্টের অংশ "+(i+1)+" বিশ্লেষণ করা যায়নি");
+const prompt="তুমি Bangladesh AI-এর ডকুমেন্ট বিশ্লেষক। ব্যবহারকারীর প্রশ্ন: "+
+(question||"ডকুমেন্টটির মূল বিষয়বস্তু বুঝিয়ে দাও")+
+"\nএই অংশ থেকে প্রাসঙ্গিক তথ্য, নাম, তারিখ, সংখ্যা ও সংজ্ঞা সংগ্রহ করো। তথ্য বানাবে না। সর্বোচ্চ ৪৫০ শব্দে নোট তৈরি করো।"+
+"\nডকুমেন্ট: "+documentLabel+"\nঅংশ "+(i+1)+"/"+chunks.length+"\n\n"+chunks[i];
+const r=await api("/v1/documents",{question:question||"মূল বিষয়গুলো বের করো",prompt,filename:documentLabel+" অংশ "+(i+1),text:chunks[i]});
 notes.push("অংশ "+(i+1)+":\n"+String(responseText(r)));
 }
-
 setStatus("সব অংশ পড়া হয়েছে। চূড়ান্ত উত্তর তৈরি হচ্ছে...");
-
-const combined=notes.join("\n\n");
-const finalPrompt=
-"তুমি Bangladesh AI। নিচে একটি বড় ডকুমেন্টের বিভিন্ন অংশ থেকে সংগ্রহ করা নোট দেওয়া হলো। "+
-"ব্যবহারকারীর প্রশ্নের পূর্ণাঙ্গ, নির্ভুল ও সহজ বাংলায় উত্তর দাও। "+
-"একই তথ্য পুনরাবৃত্তি করবে না। নোটে নেই এমন তথ্য বানাবে না। "+
-"প্রয়োজনে শিরোনাম ও তালিকা ব্যবহার করো।"+
-"\n\nডকুমেন্ট: "+documentLabel+
-"\nব্যবহারকারীর প্রশ্ন: "+(question||"সম্পূর্ণ ডকুমেন্টটি সহজ বাংলায় বুঝিয়ে দাও")+
-"\n\nসংগ্রহ করা নোট:\n"+combined;
-
-const finalResult=await api("/v1/chat",{
-message:finalPrompt,
-mode:"normal",
-history:[]
-});
-
-if(finalResult.success===false)throw Error(finalResult.error||finalResult.message||"চূড়ান্ত উত্তর তৈরি হয়নি");
-return responseText(finalResult);
+const finalPrompt="নিচে বড় ডকুমেন্টের বিভিন্ন অংশের নোট। ব্যবহারকারীর প্রশ্নের পূর্ণাঙ্গ উত্তর দাও। তথ্য বানাবে না।"+
+"\nডকুমেন্ট: "+documentLabel+"\nপ্রশ্ন: "+(question||"ডকুমেন্টটি বুঝিয়ে দাও")+"\n\n"+notes.join("\n\n");
+const r=await api("/v1/chat",{message:finalPrompt,mode:"normal",history:[]});
+return responseText(r);
 }
 
 async function sendMessage(){
 if(busy)return;
 const q=input.value.trim();
+if(!q&&!selectedImage&&!selectedVideo&&!documentText){setStatus("প্রশ্ন লিখুন অথবা ফাইল নির্বাচন করুন");return}
+if((mode==="research"||mode==="jobs")&&!q){setStatus("সার্চ করার প্রশ্ন লিখুন");return}
 
-if(!q&&!selectedImage&&!selectedVideo&&!documentText){
-setStatus("প্রশ্ন লিখুন অথবা ফাইল নির্বাচন করুন");return;
-}
-if((mode==="research"||mode==="jobs")&&!q){
-setStatus("সার্চ করার প্রশ্ন লিখুন");return;
-}
-
-busy=true;
-document.getElementById("send").disabled=true;
-closeMenu();
-
+busy=true;document.getElementById("send").disabled=true;closeMenu();
 let currentMode=mode;
-if(currentMode==="normal"&&!selectedImage&&!selectedVideo&&!documentText&&needsLiveSearch(q)){
-currentMode="research";
-}
+if(currentMode==="normal"&&!selectedImage&&!selectedVideo&&!documentText&&needsLiveSearch(q))currentMode="research";
 
-const userLabel=(q||"ফাইল বিশ্লেষণ")+
-(selectedImage?" [ছবি]":"")+
-(selectedVideo?" [ভিডিও]":"")+
-(documentText?" ["+documentLabel+"]":"");
-
-const previousHistory=history.slice(-20);
-addMessage(userLabel,"user");
-input.value="";
+const userLabel=(q||"ফাইল বিশ্লেষণ")+(selectedImage?" [ছবি]":"")+(selectedVideo?" [ভিডিও]":"")+(documentText?" ["+documentLabel+"]":"");
+addMessage(userLabel,"user");input.value="";
 const bubble=addMessage("উত্তর তৈরি হচ্ছে...");
 
 try{
-let result;
-let answer="";
+let result,answer="";
 
-if(currentMode==="image_generate"){
+/* Memory correction request সরাসরি Account D1-এ Save হবে */
+if(q&&isMemoryCorrectionRequest(q)){
+await handleMemoryCorrection(q);
+answer="তোমার Account-এর Database Memory সংশোধন করা হয়েছে। পুরোনো Memory মুছে সঠিক নাম Ekrami Ahmed (Antor) সংরক্ষণ করা হয়েছে।";
+result={reply:answer};
+}else if(currentMode==="image_generate"){
 result=await api("/v1/images/generate",{prompt:q});
 }else if(currentMode==="image_edit"){
 if(!selectedImage)throw Error("প্রথমে ছবি নির্বাচন করুন");
@@ -524,14 +481,9 @@ result=await api("/v1/images/edit",{prompt:q,image:await fileBase64(selectedImag
 }else if(selectedImage){
 result=await api("/v1/images/understand",{prompt:buildPrompt(q),image:await fileBase64(selectedImage),mimeType:selectedImage.type});
 }else if(selectedVideo){
-setStatus("ভিডিও বিশ্লেষণ করা হচ্ছে...");
-result=await api("/v1/media/summarize",{
-prompt:buildPrompt(q||"ভিডিওটি বিশ্লেষণ করে বাংলায় বুঝিয়ে বলো"),
-video:await fileBase64(selectedVideo),mimeType:selectedVideo.type,filename:selectedVideo.name
-});
+result=await api("/v1/media/summarize",{prompt:buildPrompt(q||"ভিডিওটি বিশ্লেষণ করে বাংলায় বুঝিয়ে বলো"),video:await fileBase64(selectedVideo),mimeType:selectedVideo.type,filename:selectedVideo.name});
 }else if(documentText){
-answer=await processLargeDocument(q);
-result={reply:answer};
+answer=await processLargeDocument(q);result={reply:answer};
 }else if(currentMode==="research"||currentMode==="jobs"){
 setStatus("ইন্টারনেটে তথ্য খোঁজা হচ্ছে...");
 result=await api("/v1/research",{query:q,category:currentMode==="jobs"?"jobs":"general"});
@@ -540,78 +492,66 @@ result=await api("/v1/learn",{question:buildPrompt(q),subject:currentMode});
 }else if(currentMode==="coding"){
 result=await api("/v1/code/review",{prompt:buildPrompt(q),code:q});
 }else if(currentMode==="agent"){
-result=await api("/v1/agents/run",{task:q,history:previousHistory.slice(-12),requireConfirmation:true});
+result=await api("/v1/agents/run",{task:q,history:[],requireConfirmation:true});
 }else if(currentMode==="voice"){
 result=await api("/v1/voice/transcribe",{text:q,language:"bn-BD"});
 }else{
-result=await api("/v1/chat",{message:buildPrompt(q),mode:currentMode,history:previousHistory});
+/* ইচ্ছাকৃতভাবে পুরোনো local Chat History পাঠানো হচ্ছে না */
+result=await api("/v1/chat",{message:buildPrompt(q),mode:currentMode,history:[]});
 }
 
 if(result.success===false)throw Error(result.error||result.message||"সার্ভার অনুরোধ সম্পন্ন করতে পারেনি");
-
 answer=answer||String(responseText(result));
 
 if(result.imageUrl){
-const im=document.createElement("img");
-im.src=result.imageUrl;im.alt="AI result";
+const im=document.createElement("img");im.src=result.imageUrl;im.alt="AI result";
 bubble.textContent="";bubble.appendChild(im);
-}else{
-bubble.textContent=answer;
-}
+}else bubble.textContent=answer;
 
 if(currentMode==="research"||currentMode==="jobs"){
 addSources(bubble,result.results);
 if(!Array.isArray(result.results)||!result.results.length){
-const note=document.createElement("small");
-note.className="note";
-note.textContent="\nসার্চের উৎস পাওয়া যায়নি। সর্বশেষ তথ্য স্বাধীনভাবে যাচাই করুন。";
+const note=document.createElement("small");note.className="note";
+note.textContent="\nসার্চের উৎস পাওয়া যায়নি। সর্বশেষ তথ্য স্বাধীনভাবে যাচাই করুন।";
 bubble.appendChild(note);
 }
 }
-
 lastAnswer=answer;
-remember("user",userLabel);
-remember("assistant",answer);
+remember("user",userLabel);remember("assistant",answer);
 setStatus("উত্তর তৈরি হয়েছে");
-
 }catch(err){
 let errorText=err.name==="AbortError"?"Server সময় নিয়েছে। আবার চেষ্টা করুন।":err.message;
 if(currentMode==="research"||currentMode==="jobs")errorText="Live Web Search সমস্যা: "+errorText;
-else if(selectedVideo)errorText="Video AI সমস্যা: "+errorText;
 bubble.textContent="সমস্যা হয়েছে: "+errorText;
 setStatus("Backend/API সংযোগ বা ফিচার সেটআপ পরীক্ষা প্রয়োজন");
 }finally{
-resetAttachments();
-setMode("normal");
-busy=false;
-document.getElementById("send").disabled=false;
-chat.scrollTop=chat.scrollHeight;
+resetAttachments();setMode("normal");busy=false;
+document.getElementById("send").disabled=false;chat.scrollTop=chat.scrollHeight;
 }
 }
 
 function showAuth(){
 closeMenu();
-const panel=document.getElementById("authPanel");
-panel.style.display=panel.style.display==="block"?"none":"block";
+const p=document.getElementById("authPanel");
+p.style.display=p.style.display==="block"?"none":"block";
 }
 
-function googleLogin(){
-if(!window.google||!google.accounts||!google.accounts.id){
-setStatus("Google Login লোড হয়নি। আবার চেষ্টা করুন।");return;
-}
+async function googleLogin(){
+if(!window.google||!google.accounts||!google.accounts.id){setStatus("Google Login লোড হয়নি। আবার চেষ্টা করুন।");return}
 try{
 if(!googleReady){
 google.accounts.id.initialize({
 client_id:GOOGLE_CLIENT_ID,
 callback:async function(response){
 try{
-setStatus("Google account যাচাই করা হচ্ছে...");
+setStatus("Google account যাচাই হচ্ছে...");
 const result=await api("/v1/auth/google",{credential:response.credential});
 if(!result.token)throw Error("Backend থেকে Login token পাওয়া যায়নি");
-localStorage.setItem("bangladeshAIToken",result.token);
+localStorage.setItem(TOKEN_KEY,result.token);
+await refreshAccountData(false);
 document.getElementById("authPanel").style.display="none";
-setStatus("Google Login সফল");
-addMessage("Google account দিয়ে সফলভাবে Login হয়েছে।");
+setStatus("Google Login সফল; Account Memory Sync হয়েছে");
+addMessage("Google account দিয়ে Login সফল হয়েছে। Account Memory Database থেকে Sync করা হয়েছে।");
 }catch(e){setStatus("Google Login সমস্যা: "+e.message)}
 },
 cancel_on_tap_outside:false
@@ -624,19 +564,26 @@ setStatus("Google account নির্বাচন করুন");
 }
 
 async function auth(action){
+if(action==="logout"){
+try{await api("/v1/auth/logout",{},"POST")}catch(e){}
+localStorage.removeItem(TOKEN_KEY);
+account=null;accountMemory=[];memoryLoaded=false;
+if(window.google&&google.accounts&&google.accounts.id)google.accounts.id.disableAutoSelect();
+document.getElementById("accountInfo").textContent="Logout করা হয়েছে।";
+setStatus("Logout সফল");
+addMessage("Logout হয়েছে। এই ডিভাইসে Account Memory আর ব্যবহার করা হবে না।");
+return;
+}
 const email=document.getElementById("authEmail").value.trim();
 const password=document.getElementById("authPassword").value;
-if(action!=="logout"&&(!email||!password)){
-setStatus("Email ও Password দিন");return;
-}
+if(!email||!password){setStatus("Email ও Password দিন");return}
 try{
 const d=await api("/v1/auth/"+action,{email,password});
-if(d.token)localStorage.setItem("bangladeshAIToken",d.token);
-if(action==="logout"){
-localStorage.removeItem("bangladeshAIToken");
-if(window.google&&google.accounts&&google.accounts.id)google.accounts.id.disableAutoSelect();
-}
-setStatus(d.message||"Account action সফল");
+if(d.token)localStorage.setItem(TOKEN_KEY,d.token);
+await refreshAccountData(false);
+setStatus((d.message||"Account action সফল")+"; Memory Sync হয়েছে");
+document.getElementById("authPanel").style.display="none";
+addMessage(action==="signup"?"Account তৈরি হয়েছে এবং Memory Sync হয়েছে।":"Login সফল হয়েছে এবং Account Memory Sync হয়েছে।");
 }catch(e){setStatus("Account API সমস্যা: "+e.message)}
 }
 
@@ -644,8 +591,7 @@ function showSettings(){
 closeMenu();
 const v=prompt("Cloudflare Worker Backend URL দিন:",API);
 if(v&&/^https:\/\/.+/.test(v)){
-API=v.replace(/\/$/,"");
-localStorage.setItem("bangladeshAIBackend",API);
+API=v.replace(/\/$/,"");localStorage.setItem(API_KEY,API);
 setStatus("Backend URL সংরক্ষিত");
 }
 }
@@ -653,34 +599,32 @@ setStatus("Backend URL সংরক্ষিত");
 function startVoice(){
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(!SR){setStatus("এই browser-এ voice input নেই");return}
-const r=new SR();
-r.lang="bn-BD";
+const r=new SR();r.lang="bn-BD";
 r.onstart=()=>setStatus("এখন কথা বলুন");
-r.onresult=e=>{
-input.value=e.results[0][0].transcript;
-setStatus("লেখা তৈরি হয়েছে; পাঠান চাপুন");
-};
+r.onresult=e=>{input.value=e.results[0][0].transcript;setStatus("লেখা তৈরি হয়েছে; পাঠান চাপুন")};
 r.onerror=e=>setStatus("Microphone: "+e.error);
 r.start();
 }
 
 function speakLast(){
-if(!lastAnswer||!("speechSynthesis"in window)){
-setStatus("শোনার মতো উত্তর নেই");return;
-}
+if(!lastAnswer||!("speechSynthesis"in window)){setStatus("শোনার মতো উত্তর নেই");return}
 speechSynthesis.cancel();
-const u=new SpeechSynthesisUtterance(lastAnswer);
-u.lang="bn-BD";u.rate=.92;
+const u=new SpeechSynthesisUtterance(lastAnswer);u.lang="bn-BD";u.rate=.92;
 speechSynthesis.speak(u);
 }
 
 input.addEventListener("keydown",e=>{
-if(e.key==="Enter"&&!e.shiftKey){
-e.preventDefault();sendMessage();
-}
+if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMessage()}
 });
 
+/* শুরুতে পুরোনো ভুল Chat History সরানো, তারপর Login থাকলে D1 Memory আনা */
+migrateOldHistory();
 loadHistory();
+if(token()){
+refreshAccountData(false).then(ok=>{
+if(ok)setStatus("Bangladesh AI প্রস্তুত — Account Memory Sync হয়েছে");
+});
+}
 </script>
 </body>
 </html>
