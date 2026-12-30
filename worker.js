@@ -1,9 +1,13 @@
-// Bangladesh AI — Complete Cloudflare Worker v10.3
+// Bangladesh AI — Complete Cloudflare Worker v11.0
 // Required Cloudflare bindings: AI (Workers AI), DB (D1)
 // Optional variables: PAID_FEATURES_ENABLED="false"
 // Existing routes retained; fixes include Agent syntax, non-consuming /v1/plan,
 // safer auth, memory limits, robust search fallbacks, and clearer feature status.
-// Image editing, raw video AI and server-side audio transcription remain honestly disabled.
+// Existing v10.3 routes are retained. v11.0 adds account/privacy/admin/org/document
+// workflow routes and configurable provider adapters. Unconfigured providers stay disabled.
+// Optional Worker secrets/vars: OCR_API_URL, OCR_API_KEY, IMAGE_EDIT_API_URL,
+// IMAGE_EDIT_API_KEY, VIDEO_API_URL, VIDEO_API_KEY, VOICE_API_URL, VOICE_API_KEY,
+// ADMIN_EMAILS (comma-separated), EMAIL_API_URL/EMAIL_API_KEY, PAYMENT_API_URL/PAYMENT_API_KEY, PAID_FEATURES_ENABLED="false" by default.
 
 const GOOGLE_CLIENT_ID = "980156306366-eu19st1m3o8950jjmtt8mgu2eal0uv5i.apps.googleusercontent.com";
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -19,7 +23,7 @@ function headers() {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": ORIGIN,
     "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Request-ID",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin"
   };
@@ -53,7 +57,16 @@ async function ensureTables(env) {
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS memories (user_id TEXT NOT NULL, memory_key TEXT NOT NULL, memory_value TEXT NOT NULL, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id, memory_key))`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS auth_limits (key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, started INTEGER NOT NULL)`),
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS usage_daily (usage_key TEXT PRIMARY KEY, used INTEGER NOT NULL, day TEXT NOT NULL)`)
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS usage_daily (usage_key TEXT PRIMARY KEY, used INTEGER NOT NULL, day TEXT NOT NULL)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS user_settings (user_id TEXT PRIMARY KEY, language TEXT DEFAULT 'bn', notifications TEXT DEFAULT 'all', mfa_enabled INTEGER DEFAULT 0, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS consent_records (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, consent_type TEXT NOT NULL, consent_version TEXT NOT NULL, granted INTEGER NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS data_requests (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, request_type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', details TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS organizations (id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_user_id TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS memberships (org_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member', created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(org_id,user_id))`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS organization_settings (org_id TEXT PRIMARY KEY, retention_days INTEGER DEFAULT 365, sso_enabled INTEGER DEFAULT 0, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS org_invites (id TEXT PRIMARY KEY, org_id TEXT NOT NULL, email TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member', token_hash TEXT NOT NULL, expires_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS audit_logs (id TEXT PRIMARY KEY, actor_user_id TEXT, action TEXT NOT NULL, target TEXT, details TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS user_roles (user_id TEXT PRIMARY KEY, role TEXT NOT NULL DEFAULT 'user', updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`)
   ]);
 }
 function bangladeshDateKey(value = new Date()) {
@@ -195,11 +208,15 @@ async function duckSearch(q) {
   }
   return out;
 }
-function filterAndRankNews(items, query, category="general") {
+function filterAndRankNews(items, query, category="general", filters={}) {
+  const allowedDomains=safeDomainList(filters.domains), from=filters.dateFrom?Date.parse(filters.dateFrom+"T00:00:00Z"):NaN, to=filters.dateTo?Date.parse(filters.dateTo+"T23:59:59Z"):NaN;
   const bd=category==="jobs"||isBangladeshNewsQuery(query), latest=isLatestQuery(query), today=isTodayQuery(query), now=Date.now(), todayKey=bangladeshDateKey(), seen=[], out=[];
   for(const item of items){
     const x={...item}; if(!relevant(x)) continue;
     const ts=newsTimestamp(x.publishedAt);
+    if(allowedDomains.length && !allowedDomains.some(d=>{try{const h=new URL(x.url).hostname.toLowerCase();return h===d||h.endsWith("."+d)}catch{return false}})) continue;
+    if(Number.isFinite(from) && (!Number.isFinite(ts)||ts<from)) continue;
+    if(Number.isFinite(to) && (!Number.isFinite(ts)||ts>to)) continue;
     // Strictly label only timestamp-verified current results as today's/latest.
     if(latest && (!Number.isFinite(ts)||ts>now+300000||now-ts>86400000)) continue;
     if(today && (!Number.isFinite(ts)||bangladeshDateKey(ts)!==todayKey)) continue;
@@ -212,7 +229,7 @@ function filterAndRankNews(items, query, category="general") {
   out.sort((a,b)=>bd?(bangladeshScore(b)-bangladeshScore(a))||((b.timestamp||0)-(a.timestamp||0)):((b.timestamp||0)-(a.timestamp||0)));
   return out;
 }
-async function searchWeb(query, category="general") {
+async function searchWeb(query, category="general", filters={}) {
   const bd=category==="jobs"||isBangladeshNewsQuery(query), latest=isLatestQuery(query);
   let q=String(query||"");
   if(category==="jobs") q+=" Bangladesh চাকরি নিয়োগ বিজ্ঞপ্তি";
@@ -235,10 +252,10 @@ async function searchWeb(query, category="general") {
   const settled=await Promise.allSettled(jobs.map(x=>x[1]()));
   const raw=[],errors=[];
   settled.forEach((r,i)=>r.status==="fulfilled"?raw.push(...r.value):errors.push(jobs[i][0]+": "+String(r.reason?.message||r.reason)));
-  let results=filterAndRankNews(raw,query,category);
+  let results=filterAndRankNews(raw,query,category,filters);
   if(results.length<5) try {
     const extra=await gdeltSearch(category==="jobs"?"Bangladesh jobs recruitment":bd?"Bangladesh":q);
-    results=filterAndRankNews([...raw,...extra],query,category);
+    results=filterAndRankNews([...raw,...extra],query,category,filters);
   } catch(e) { errors.push("GDELT: "+String(e.message||e)); }
   return {results:results.slice(0,15),errors,checkedProviders:jobs.length};
 }
@@ -271,13 +288,36 @@ async function consumeUsage(req,env,user) {
   return {used,limit:FREE_DAILY_LIMIT,allowed:used<=FREE_DAILY_LIMIT};
 }
 async function requireAI(env) { if(!env.AI) throw new Error("Workers AI binding পাওয়া যায়নি"); }
+async function isAdmin(user,env) {
+  if(!user) return false;
+  const allow=String(env.ADMIN_EMAILS||"").split(",").map(x=>x.trim().toLowerCase()).filter(Boolean);
+  if(allow.includes(String(user.email||"").toLowerCase())) return true;
+  const row=await env.DB.prepare("SELECT role FROM user_roles WHERE user_id=?").bind(user.id).first();
+  return row?.role==="admin";
+}
+async function audit(env,user,action,target="",details={}) {
+  try { await env.DB.prepare("INSERT INTO audit_logs(id,actor_user_id,action,target,details) VALUES(?,?,?,?,?)").bind(crypto.randomUUID(),user?.id||null,String(action).slice(0,100),String(target).slice(0,300),JSON.stringify(details).slice(0,4000)).run(); } catch(e) { console.error("AUDIT_WRITE_FAILED",e?.message); }
+}
+function safeDomainList(value) {
+  return String(value||"").split(/[;,\s]+/).map(x=>x.trim().toLowerCase().replace(/^https?:\/\//,"").replace(/\/$/,"")).filter(x=>/^(?:[a-z0-9-]+\.)*[a-z0-9-]+\.[a-z]{2,}$/i.test(x)).slice(0,20);
+}
+async function configuredProvider(env,urlKey,keyKey,payload,timeout=90000) {
+  const endpoint=String(env[urlKey]||"").trim(),secret=String(env[keyKey]||"").trim();
+  if(!endpoint||!secret) return {configured:false};
+  let u; try { u=new URL(endpoint); } catch { throw new Error(urlKey+" সঠিক URL নয়"); }
+  if(u.protocol!=="https:") throw new Error(urlKey+" অবশ্যই HTTPS হতে হবে");
+  const r=await fetch(u.href,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+secret},body:JSON.stringify(payload),signal:AbortSignal.timeout(timeout)});
+  const raw=await r.text(); let data; try{data=JSON.parse(raw)}catch{data={text:raw.slice(0,4000)}};
+  if(!r.ok) throw new Error("Provider HTTP "+r.status+": "+String(data.error||data.message||raw).slice(0,500));
+  return {configured:true,data};
+}
 async function handle(req,env) {
   const url=new URL(req.url),path=url.pathname,method=req.method;
   if(method==="OPTIONS") return new Response(null,{status:204,headers:headers()});
   if(path==="/"&&method==="GET") return response({
-    status:"online",app:"Bangladesh AI",version:"10.3",database:Boolean(env.DB),workersAI:Boolean(env.AI),paidFeaturesEnabled:paidEnabled(env),
+    status:"online",app:"Bangladesh AI",version:"11.0",database:Boolean(env.DB),workersAI:Boolean(env.AI),paidFeaturesEnabled:paidEnabled(env),
     searchProviders:["Google News Bangla","Google News English","Bing News","DuckDuckGo","GDELT","Bangladesh RSS"],
-    features:["AI Chat","Live Web Research","Bangladesh News Search","D1 Login","Google Login","User-controlled Memory","Chat History Context","HSC Tutor","Agriculture Assistant","Job Search","Coding Assistant","AI Agent Planning","PDF Text Analysis","Image Generation","Image Understanding"]
+    features:["AI Chat","Live Web Research","Bangladesh News Search","D1 Login","Google Login","User-controlled Memory","Chat History Context","HSC Tutor","Agriculture Assistant","Job Search","Coding Assistant","AI Agent Planning","PDF Text Analysis","Image Generation","Image Understanding","Account Sessions","Privacy Consent","Data Export Request","Organization Basics","Admin Health"]
   });
   if(path==="/v1/research"&&method==="POST") {
     try {
@@ -290,7 +330,10 @@ async function handle(req,env) {
         return response({success:true,answer:all.map(x=>x.name+"\n"+formatNews(x.items,n)).join("\n\n"),results:all.flatMap(x=>x.items),searchErrors:all.flatMap(x=>x.errors)});
       }
       if(q.length>500) return response({success:false,error:"সার্চ প্রশ্ন ৫০০ অক্ষরের মধ্যে দিন"},400);
-      const s=await searchWeb(q,cat),items=s.results||[];
+      const filters={dateFrom:String(b.dateFrom||""),dateTo:String(b.dateTo||""),domains:String(b.domains||"")};
+      if(filters.dateFrom && !/^\d{4}-\d{2}-\d{2}$/.test(filters.dateFrom)) return response({success:false,error:"তারিখের format সঠিক নয়"},400);
+      if(filters.dateTo && !/^\d{4}-\d{2}-\d{2}$/.test(filters.dateTo)) return response({success:false,error:"তারিখের format সঠিক নয়"},400);
+      const s=await searchWeb(q,cat,filters),items=s.results||[];
       const cm=q.match(/([০-৯0-9]+)\s*(?:টি|টা)?\s*খবর/);
       const map={"০":"0","১":"1","২":"2","৩":"3","৪":"4","৫":"5","৬":"6","৭":"7","৮":"8","৯":"9"};
       const count=cm?Math.min(10,Math.max(1,Number(cm[1].replace(/[০-৯]/g,d=>map[d])))):5;
@@ -311,6 +354,53 @@ async function handle(req,env) {
   if(!env.DB) return response({error:"D1 DB binding পাওয়া যায়নি"},500);
   if(!env.AI) return response({error:"Workers AI binding পাওয়া যায়নি"},500);
   await ensureTables(env);
+
+  // Read-only account, usage, organization and admin status endpoints.
+  if(path==="/v1/plan"&&method==="GET") {
+    const user=await getUser(req,env),u=await readUsage(req,env,user);
+    return response({success:true,currency:"BDT",free:{dailyLimit:u.limit,used:u.used,remaining:Math.max(0,u.limit-u.used)},paid:{enabled:paidEnabled(env),requiresExplicitConfirmation:true,paymentGatewayConnected:Boolean(env.PAYMENT_API_URL&&env.PAYMENT_API_KEY)}});
+  }
+  if(path==="/v1/auth/sessions"&&method==="GET") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    const rows=await env.DB.prepare("SELECT token_hash,expires_at,created_at FROM sessions WHERE user_id=? AND expires_at>datetime('now') ORDER BY created_at DESC").bind(user.id).all();
+    const current=getToken(req),currentHash=current?await hash(current):"";
+    return response({success:true,sessions:(rows.results||[]).map(x=>({current:x.token_hash===currentHash,expiresAt:x.expires_at,createdAt:x.created_at}))});
+  }
+  if(path==="/v1/auth/mfa/status"&&method==="GET") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    const row=await env.DB.prepare("SELECT mfa_enabled FROM user_settings WHERE user_id=?").bind(user.id).first();
+    return response({success:true,enabled:Boolean(row?.mfa_enabled),available:false,message:"MFA enrollment provider/setup এখনো configure করা হয়নি।"});
+  }
+  if(path==="/v1/organizations/me"&&method==="GET") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    const rows=await env.DB.prepare("SELECT o.id,o.name,m.role FROM memberships m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=?").bind(user.id).all();
+    return response({success:true,organizations:rows.results||[]});
+  }
+  if(path==="/v1/organizations/usage"&&method==="GET") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    const rows=await env.DB.prepare("SELECT o.id,o.name,m.role FROM memberships m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=?").bind(user.id).all();
+    if(!rows.results?.length) return response({success:true,organizations:[],message:"কোনো organization membership নেই"});
+    return response({success:true,organizations:rows.results.map(x=>({id:x.id,name:x.name,role:x.role,usageReportingConfigured:false}))});
+  }
+  if(path==="/v1/admin/health"&&method==="GET") {
+    return response({success:true,app:"Bangladesh AI",version:"11.0",database:Boolean(env.DB),workersAI:Boolean(env.AI),ocrConfigured:Boolean(env.OCR_API_URL&&env.OCR_API_KEY),imageEditConfigured:Boolean(env.IMAGE_EDIT_API_URL&&env.IMAGE_EDIT_API_KEY),videoConfigured:Boolean(env.VIDEO_API_URL&&env.VIDEO_API_KEY),voiceConfigured:Boolean(env.VOICE_API_URL&&env.VOICE_API_KEY),paymentConfigured:Boolean(env.PAYMENT_API_URL&&env.PAYMENT_API_KEY),paidFeaturesEnabled:paidEnabled(env)});
+  }
+  if(path==="/v1/admin/dashboard"&&method==="GET") {
+    const user=await getUser(req,env); if(!(await isAdmin(user,env))) return response({error:"Admin permission required"},403);
+    const users=await env.DB.prepare("SELECT COUNT(*) AS total FROM users").first();
+    const requests=await env.DB.prepare("SELECT COUNT(*) AS pending FROM data_requests WHERE status='pending'").first();
+    return response({success:true,users:users?.total||0,pendingDataRequests:requests?.pending||0,providers:{workersAI:Boolean(env.AI),ocr:Boolean(env.OCR_API_URL&&env.OCR_API_KEY),imageEdit:Boolean(env.IMAGE_EDIT_API_URL&&env.IMAGE_EDIT_API_KEY),video:Boolean(env.VIDEO_API_URL&&env.VIDEO_API_KEY),payment:Boolean(env.PAYMENT_API_URL&&env.PAYMENT_API_KEY)}});
+  }
+  if(path==="/v1/admin/audit-logs"&&method==="GET") {
+    const user=await getUser(req,env); if(!(await isAdmin(user,env))) return response({error:"Admin permission required"},403);
+    const rows=await env.DB.prepare("SELECT action,target,details,created_at FROM audit_logs ORDER BY created_at DESC LIMIT 100").all();
+    return response({success:true,logs:rows.results||[]});
+  }
+  if(path==="/v1/billing/portal"&&method==="GET") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    if(!paidEnabled(env)||!env.PAYMENT_API_URL||!env.PAYMENT_API_KEY) return response({success:false,error:"Payment Gateway এখনো configure করা হয়নি; কোনো payment নেওয়া হচ্ছে না।"},501);
+    return response({success:false,error:"নির্দিষ্ট Payment Provider-এর checkout/portal contract configure করতে হবে।"},501);
+  }
 
   if(["/v1/auth/signup","/v1/auth/login","/api/auth/signup","/api/auth/login"].includes(path)) {
     if(method!=="POST") return response({error:"Method not allowed"},405);
@@ -381,10 +471,94 @@ async function handle(req,env) {
   if(method!=="POST") return response({error:"Endpoint not found",path},404);
   const body=await req.json();
 
-  if(path==="/v1/plan") {
+  if(path==="/v1/plan"&&method==="POST") {
     const user=await getUser(req,env),u=await readUsage(req,env,user);
-    return response({success:true,currency:"BDT",free:{dailyLimit:u.limit,used:u.used,remaining:Math.max(0,u.limit-u.used)},paid:{enabled:paidEnabled(env),requiresExplicitConfirmation:true,paymentGatewayConnected:false}});
+    return response({success:true,currency:"BDT",free:{dailyLimit:u.limit,used:u.used,remaining:Math.max(0,u.limit-u.used)},paid:{enabled:paidEnabled(env),requiresExplicitConfirmation:true,paymentGatewayConnected:Boolean(env.PAYMENT_API_URL&&env.PAYMENT_API_KEY)}});
   }
+  if(path==="/v1/auth/sessions/revoke-others") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    const token=getToken(req); if(!token) return response({error:"Current session missing"},401);
+    const currentHash=await hash(token);
+    await env.DB.prepare("DELETE FROM sessions WHERE user_id=? AND token_hash<>?").bind(user.id,currentHash).run();
+    await audit(env,user,"auth.sessions_revoked","other_sessions",{});
+    return response({success:true,message:"অন্য সব session revoke করা হয়েছে"});
+  }
+  if(["/v1/auth/verify-email","/v1/auth/password/reset/confirm","/v1/auth/mfa/enroll","/v1/auth/mfa/verify"].includes(path)) {
+    return response({success:false,error:"এই security flow-এর email delivery / MFA provider ও verification policy এখনো configure করা হয়নি; নিরাপত্তার কারণে request সম্পন্ন করা হয়নি।"},501);
+  }
+  if(path==="/v1/settings/privacy") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    if(body.consent!==true) return response({error:"Privacy consent required"},400);
+    const notifications=["all","security","none"].includes(body.notifications)?body.notifications:"all";
+    await env.DB.prepare(`INSERT INTO user_settings(user_id,notifications,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET notifications=excluded.notifications,updated_at=CURRENT_TIMESTAMP`).bind(user.id,notifications).run();
+    await env.DB.prepare("INSERT INTO consent_records(id,user_id,consent_type,consent_version,granted) VALUES(?,?,?,?,1)").bind(crypto.randomUUID(),user.id,"privacy","1.0").run();
+    await audit(env,user,"privacy.consent","privacy",{notifications});
+    return response({success:true,message:"Privacy preference সংরক্ষণ হয়েছে"});
+  }
+  if(path==="/v1/account/export") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    const [memories,settings,consents]=await Promise.all([
+      env.DB.prepare("SELECT memory_key,memory_value,updated_at FROM memories WHERE user_id=?").bind(user.id).all(),
+      env.DB.prepare("SELECT language,notifications,mfa_enabled,updated_at FROM user_settings WHERE user_id=?").bind(user.id).first(),
+      env.DB.prepare("SELECT consent_type,consent_version,granted,created_at FROM consent_records WHERE user_id=? ORDER BY created_at DESC").bind(user.id).all()
+    ]);
+    await audit(env,user,"account.export","self",{});
+    return response({success:true,exportedAt:new Date().toISOString(),user,memories:memories.results||[],settings:settings||{},consents:consents.results||[],note:"এই export-এ browser-local chat history বা external provider-এর retained data নেই।"});
+  }
+  if(path==="/v1/account/delete-request") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    if(body.confirm!==true) return response({error:"Explicit confirmation required"},400);
+    const id=crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO data_requests(id,user_id,request_type,status,details) VALUES(?,?,?,'pending',?)").bind(id,user.id,"account_deletion",JSON.stringify({email:user.email})).run();
+    await audit(env,user,"account.delete_requested",id,{});
+    return response({success:true,requestId:id,message:"Account deletion request pending review; account এখনই মুছে ফেলা হয়নি।"});
+  }
+  if(path==="/v1/auth/password/reset/request") {
+    const email=String(body.email||"").trim().toLowerCase();
+    if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return response({error:"সঠিক email দিন"},400);
+    if(!env.EMAIL_API_URL||!env.EMAIL_API_KEY) return response({success:false,error:"Password recovery-এর জন্য EMAIL_API_URL ও EMAIL_API_KEY এবং নির্দিষ্ট email provider contract configure করতে হবে।"},501);
+    return response({success:false,error:"Email provider adapter এখনো নির্বাচন করা হয়নি; password reset email পাঠানো হয়নি।"},501);
+  }
+  if(path==="/v1/organizations") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    const name=String(body.name||"").trim(); if(name.length<2||name.length>120) return response({error:"Organization name ২-১২০ অক্ষরের মধ্যে দিন"},400);
+    const id=crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO organizations(id,name,owner_user_id) VALUES(?,?,?)").bind(id,name,user.id).run();
+    await env.DB.prepare("INSERT INTO memberships(org_id,user_id,role) VALUES(?,?, 'owner')").bind(id,user.id).run();
+    await env.DB.prepare("INSERT INTO organization_settings(org_id) VALUES(?)").bind(id).run();
+    await audit(env,user,"organization.created",id,{name});
+    return response({success:true,organization:{id,name,role:"owner"}});
+  }
+  if(path==="/v1/organizations/settings") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    const orgId=String(body.orgId||"");
+    const member=await env.DB.prepare("SELECT role FROM memberships WHERE org_id=? AND user_id=?").bind(orgId,user.id).first();
+    if(!member||!['owner','admin'].includes(member.role)) return response({error:"Organization owner/admin permission required"},403);
+    const days=Math.min(3650,Math.max(30,Number(body.retentionDays||365)));
+    await env.DB.prepare(`INSERT INTO organization_settings(org_id,retention_days,sso_enabled,updated_at) VALUES(?,?,0,CURRENT_TIMESTAMP) ON CONFLICT(org_id) DO UPDATE SET retention_days=excluded.retention_days,updated_at=CURRENT_TIMESTAMP`).bind(orgId,days).run();
+    await audit(env,user,"organization.settings_updated",orgId,{retentionDays:days});
+    return response({success:true,message:"Organization retention setting সংরক্ষণ হয়েছে",retentionDays:days,ssoEnabled:false});
+  }
+  if(path==="/v1/organizations/invites") {
+    const user=await getUser(req,env); if(!user) return response({error:"Login required"},401);
+    const email=String(body.email||"").trim().toLowerCase(); if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return response({error:"সঠিক email দিন"},400);
+    const membership=await env.DB.prepare("SELECT o.id,o.name,m.role FROM memberships m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=? AND m.role IN ('owner','admin') LIMIT 1").bind(user.id).first();
+    if(!membership) return response({error:"Organization owner/admin permission required"},403);
+    const id=crypto.randomUUID(),token=crypto.randomUUID()+crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO org_invites(id,org_id,email,role,token_hash,expires_at,status) VALUES(?,?,?,?,?,datetime('now','+7 days'),'pending')").bind(id,membership.id,email,["admin","member"].includes(body.role)?body.role:"member",await hash(token)).run();
+    await audit(env,user,"organization.invite_created",id,{email,role:body.role||"member"});
+    return response({success:true,inviteId:id,status:"pending_email_delivery",message:"Invite record তৈরি হয়েছে; Email provider না থাকায় invitation email পাঠানো হয়নি।"});
+  }
+  if(path==="/v1/documents/ocr") {
+    const file=String(body.file||""); if(!file) return response({error:"OCR-এর জন্য page image প্রয়োজন"},400);
+    const bytes=b64Bytes(file); if(bytes.length>8*1024*1024) return response({error:"OCR page image সর্বোচ্চ ৮ MB"},413);
+    if(!env.OCR_API_URL||!env.OCR_API_KEY) return response({success:false,error:"OCR Provider configure করা হয়নি। OCR_API_URL ও OCR_API_KEY Worker Secret-এ যোগ করুন।"},501);
+    const call=await configuredProvider(env,"OCR_API_URL","OCR_API_KEY",{image:file,mimeType:String(body.mimeType||"image/jpeg"),language:"ben+eng",filename:String(body.filename||"document-page")});
+    const text=String(call.data.text||call.data.extractedText||call.data.answer||"");
+    if(!text.trim()) return response({success:false,error:"OCR Provider থেকে text পাওয়া যায়নি"},502);
+    return response({success:true,text,pages:[{page:Number(body.page||1),text}]});
+  }
+
   if(["/api/chat","/v1/chat"].includes(path)) {
     await requireAI(env);
     const user=await getUser(req,env);
@@ -466,8 +640,19 @@ async function handle(req,env) {
     if(!answer) throw new Error("ছবির AI থেকে উত্তর পাওয়া যায়নি");
     return response({success:true,answer});
   }
-  if(path==="/v1/images/edit") return response({success:false,error:"ছবি এডিট এখনো চালু হয়নি; এই Worker-এ যাচাইকৃত Image Editing provider যুক্ত নেই। ছবি তৈরি ও বিশ্লেষণ চালু আছে।"},501);
-  if(["/v1/media/generate","/v1/media/edit","/v1/media/extend"].includes(path)) return response({success:false,error:"ভিডিও তৈরি, এডিট ও Extend এখনো চালু হয়নি; যাচাইকৃত Video AI provider যুক্ত করা হয়নি।"},501);
+  if(path==="/v1/images/edit") {
+    if(!paidEnabled(env)) return response({success:false,error:"Image Edit বন্ধ আছে। Provider setup ও PAID_FEATURES_ENABLED=true না করা পর্যন্ত কোনো paid request যাবে না।"},501);
+    if(!body.image||!body.prompt) return response({error:"ছবি ও edit prompt প্রয়োজন"},400);
+    const call=await configuredProvider(env,"IMAGE_EDIT_API_URL","IMAGE_EDIT_API_KEY",{prompt:String(body.prompt).slice(0,2000),image:String(body.image),mimeType:String(body.mimeType||"image/png")});
+    if(!call.configured) return response({success:false,error:"IMAGE_EDIT_API_URL / IMAGE_EDIT_API_KEY configure করা হয়নি"},501);
+    return response({success:true,...call.data,answer:call.data.answer||"ছবি এডিটের অনুরোধ সম্পন্ন হয়েছে"});
+  }
+  if(["/v1/media/generate","/v1/media/edit","/v1/media/extend"].includes(path)) {
+    if(!paidEnabled(env)) return response({success:false,error:"Video AI বন্ধ আছে। Provider setup ও PAID_FEATURES_ENABLED=true না করা পর্যন্ত কোনো paid request যাবে না।"},501);
+    const call=await configuredProvider(env,"VIDEO_API_URL","VIDEO_API_KEY",{action:path.split("/").pop(),prompt:String(body.prompt||body.task||"").slice(0,3000),video:body.video||null,mimeType:body.mimeType||null});
+    if(!call.configured) return response({success:false,error:"VIDEO_API_URL / VIDEO_API_KEY configure করা হয়নি"},501);
+    return response({success:true,...call.data,answer:call.data.answer||"Video provider request accepted"});
+  }
   if(path==="/v1/media/summarize") {
     await requireAI(env);
     const content=String(body.transcript||body.text||"");
@@ -477,7 +662,13 @@ async function handle(req,env) {
   }
   if(path==="/v1/voice/transcribe") {
     if(body.text) return response({success:true,text:String(body.text),answer:String(body.text)});
-    return response({success:false,error:"Backend audio transcription যুক্ত হয়নি। Browser-এর microphone speech recognition ব্যবহার করুন।"},501);
+    if(body.audio&&env.VOICE_API_URL&&env.VOICE_API_KEY) {
+      const call=await configuredProvider(env,"VOICE_API_URL","VOICE_API_KEY",{audio:String(body.audio),mimeType:String(body.mimeType||"audio/webm"),language:String(body.language||"bn-BD")});
+      const text=String(call.data.text||call.data.transcript||call.data.answer||"");
+      if(text) return response({success:true,text,answer:text});
+      return response({success:false,error:"Voice provider থেকে transcript পাওয়া যায়নি"},502);
+    }
+    return response({success:false,error:"Backend audio transcription যুক্ত হয়নি। Browser-এর microphone speech recognition ব্যবহার করুন; server audio চাইলে VOICE_API_URL/KEY configure করুন।"},501);
   }
   return response({error:"Endpoint not found",path},404);
 }
