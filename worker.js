@@ -283,9 +283,13 @@ async function readUsage(req,env,user) {
 }
 async function consumeUsage(req,env,user) {
   const ip=req.headers.get("CF-Connecting-IP")||"unknown", identity=user?.id||await hash(ip), day=bangladeshDateKey(), key=identity+":"+day;
-  const row=await env.DB.prepare(`INSERT INTO usage_daily(usage_key,used,day) VALUES(?,1,?) ON CONFLICT(usage_key) DO UPDATE SET used=used+1,day=excluded.day RETURNING used`).bind(key,day).first();
-  const used=row?.used||1;
-  return {used,limit:FREE_DAILY_LIMIT,allowed:used<=FREE_DAILY_LIMIT};
+  await env.DB.prepare("INSERT OR IGNORE INTO usage_daily(usage_key,used,day) VALUES(?,0,?)").bind(key,day).run();
+  const row=await env.DB.prepare("UPDATE usage_daily SET used=used+1 WHERE usage_key=? AND day=? AND used<? RETURNING used").bind(key,day,FREE_DAILY_LIMIT).first();
+  if(!row) {
+    const current=await readUsage(req,env,user);
+    return {...current,allowed:false};
+  }
+  return {used:row.used,limit:FREE_DAILY_LIMIT,allowed:true};
 }
 async function requireAI(env) { if(!env.AI) throw new Error("Workers AI binding পাওয়া যায়নি"); }
 async function isAdmin(user,env) {
@@ -315,7 +319,7 @@ async function handle(req,env) {
   const url=new URL(req.url),path=url.pathname,method=req.method;
   if(method==="OPTIONS") return new Response(null,{status:204,headers:headers()});
   if(path==="/"&&method==="GET") return response({
-    status:"online",app:"Bangladesh AI",version:"11.0",database:Boolean(env.DB),workersAI:Boolean(env.AI),paidFeaturesEnabled:paidEnabled(env),
+    status:"online",app:"Bangladesh AI",version:"11.1",database:Boolean(env.DB),workersAI:Boolean(env.AI),paidFeaturesEnabled:paidEnabled(env),
     searchProviders:["Google News Bangla","Google News English","Bing News","DuckDuckGo","GDELT","Bangladesh RSS"],
     features:["AI Chat","Live Web Research","Bangladesh News Search","D1 Login","Google Login","User-controlled Memory","Chat History Context","HSC Tutor","Agriculture Assistant","Job Search","Coding Assistant","AI Agent Planning","PDF Text Analysis","Image Generation","Image Understanding","Account Sessions","Privacy Consent","Data Export Request","Organization Basics","Admin Health"]
   });
@@ -383,7 +387,7 @@ async function handle(req,env) {
     return response({success:true,organizations:rows.results.map(x=>({id:x.id,name:x.name,role:x.role,usageReportingConfigured:false}))});
   }
   if(path==="/v1/admin/health"&&method==="GET") {
-    return response({success:true,app:"Bangladesh AI",version:"11.0",database:Boolean(env.DB),workersAI:Boolean(env.AI),ocrConfigured:Boolean(env.OCR_API_URL&&env.OCR_API_KEY),imageEditConfigured:Boolean(env.IMAGE_EDIT_API_URL&&env.IMAGE_EDIT_API_KEY),videoConfigured:Boolean(env.VIDEO_API_URL&&env.VIDEO_API_KEY),voiceConfigured:Boolean(env.VOICE_API_URL&&env.VOICE_API_KEY),paymentConfigured:Boolean(env.PAYMENT_API_URL&&env.PAYMENT_API_KEY),paidFeaturesEnabled:paidEnabled(env)});
+    return response({success:true,app:"Bangladesh AI",version:"11.1",database:Boolean(env.DB),workersAI:Boolean(env.AI),ocrConfigured:Boolean(env.OCR_API_URL&&env.OCR_API_KEY),imageEditConfigured:Boolean(env.IMAGE_EDIT_API_URL&&env.IMAGE_EDIT_API_KEY),videoConfigured:Boolean(env.VIDEO_API_URL&&env.VIDEO_API_KEY),voiceConfigured:Boolean(env.VOICE_API_URL&&env.VOICE_API_KEY),paymentConfigured:Boolean(env.PAYMENT_API_URL&&env.PAYMENT_API_KEY),paidFeaturesEnabled:paidEnabled(env)});
   }
   if(path==="/v1/admin/dashboard"&&method==="GET") {
     const user=await getUser(req,env); if(!(await isAdmin(user,env))) return response({error:"Admin permission required"},403);
@@ -563,10 +567,10 @@ async function handle(req,env) {
     await requireAI(env);
     const user=await getUser(req,env);
     if(body.mode==="paid") return response({error:"Paid AI এখনো এই Worker-এ চালু করা হয়নি।"},402);
-    const usage=await consumeUsage(req,env,user);
-    if(!usage.allowed) return response({error:"আজকের Free AI limit শেষ।",usage},429);
     const prompt=String(body.message||body.prompt||"").trim();
     if(!prompt) return response({error:"Message is empty"},400);
+    const usage=await consumeUsage(req,env,user);
+    if(!usage.allowed) return response({error:"আজকের Free AI limit শেষ।",usage},429);
     let memory="";
     if(user) {
       const saved=await env.DB.prepare("SELECT memory_key,memory_value FROM memories WHERE user_id=? ORDER BY updated_at DESC LIMIT 30").bind(user.id).all();
