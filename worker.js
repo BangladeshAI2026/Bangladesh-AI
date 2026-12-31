@@ -68,6 +68,12 @@ async function ensureTables(env) {
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS audit_logs (id TEXT PRIMARY KEY, actor_user_id TEXT, action TEXT NOT NULL, target TEXT, details TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS user_roles (user_id TEXT PRIMARY KEY, role TEXT NOT NULL DEFAULT 'user', updated_at TEXT DEFAULT CURRENT_TIMESTAMP)`)
   ]);
+  // Safe migration: CREATE TABLE IF NOT EXISTS does not add columns to old tables.
+  const sessionColumns = await env.DB.prepare("PRAGMA table_info(sessions)").all();
+  if (!(sessionColumns.results || []).some(column => column.name === "created_at")) {
+    await env.DB.prepare("ALTER TABLE sessions ADD COLUMN created_at TEXT").run();
+  }
+  await env.DB.prepare("UPDATE sessions SET created_at=CURRENT_TIMESTAMP WHERE created_at IS NULL OR created_at=''").run();
 }
 function bangladeshDateKey(value = new Date()) {
   const d = value instanceof Date ? value : new Date(value);
@@ -122,11 +128,11 @@ function textOf(r) {
 }
 async function askAI(env, prompt, extra = "") {
   if (!env.AI) throw new Error("Workers AI binding পাওয়া যায়নি");
-  const system = `তুমি Bangladesh AI। সহজ, পরিষ্কার ও স্বাভাবিক বাংলায় উত্তর দেবে; ব্যবহারকারী ইংরেজি চাইলে ইংরেজিতে দেবে। নিজেকে ChatGPT বলবে না। ব্যক্তিগত তথ্য অনুমান বা বানাবে না। সংরক্ষিত তথ্য না থাকলে বলবে যে নির্ভরযোগ্য ব্যক্তিগত তথ্য নেই। প্রতিষ্ঠাতা সম্পর্কে সরাসরি জিজ্ঞেস করলে বলবে: Ekrami Ahmed (Antor)। নিজে থেকে প্রতিষ্ঠাতার নাম বলবে না। অজানা তথ্য অজানা বলবে। ${extra}`;
+  const system = `তুমি Bangladesh AI। সহজ, পরিষ্কার ও স্বাভাবিক বাংলায় উত্তর দেবে; ব্যবহারকারী ইংরেজি চাইলে ইংরেজিতে দেবে। নিজেকে ChatGPT বলবে না। ব্যক্তিগত তথ্য অনুমান বা বানাবে না। সংরক্ষিত তথ্য না থাকলে বলবে যে নির্ভরযোগ্য ব্যক্তিগত তথ্য নেই। প্রতিষ্ঠাতা সম্পর্কে সরাসরি জিজ্ঞেস করলে বলবে: Ekrami Ahmed (Antor)। নিজে থেকে প্রতিষ্ঠাতার নাম বলবে না। অজানা তথ্য অজানা বলবে। গণিত, সময়/কোণ, হিসাব বা যুক্তির প্রশ্নে ধাপে ধাপে হিসাব করে শেষে ফল যাচাই করবে। ${extra}`;
   const messages=[{role:"system",content:system},{role:"user",content:String(prompt||"").slice(0,MAX_CHAT_CHARS)}];
   let last;
   for(const model of [MODEL,"@cf/meta/llama-3.3-70b-instruct-fp8-fast"]) {
-    try { const r=await env.AI.run(model,{messages,max_tokens:1800}); const answer=textOf(r); if(answer)return answer; last=new Error("AI থেকে খালি উত্তর এসেছে"); }
+    try { const r=await env.AI.run(model,{messages,max_tokens:4096}); const answer=textOf(r); if(answer)return answer; last=new Error("AI থেকে খালি উত্তর এসেছে"); }
     catch(e){last=e;}
   }
   throw new Error("AI মডেল বর্তমানে সাড়া দিচ্ছে না: "+String(last?.message||""));
@@ -319,7 +325,7 @@ async function handle(req,env) {
   const url=new URL(req.url),path=url.pathname,method=req.method;
   if(method==="OPTIONS") return new Response(null,{status:204,headers:headers()});
   if(path==="/"&&method==="GET") return response({
-    status:"online",app:"Bangladesh AI",version:"11.1",database:Boolean(env.DB),workersAI:Boolean(env.AI),paidFeaturesEnabled:paidEnabled(env),
+    status:"online",app:"Bangladesh AI",version:"11.2",database:Boolean(env.DB),workersAI:Boolean(env.AI),paidFeaturesEnabled:paidEnabled(env),
     searchProviders:["Google News Bangla","Google News English","Bing News","DuckDuckGo","GDELT","Bangladesh RSS"],
     features:["AI Chat","Live Web Research","Bangladesh News Search","D1 Login","Google Login","User-controlled Memory","Chat History Context","HSC Tutor","Agriculture Assistant","Job Search","Coding Assistant","AI Agent Planning","PDF Text Analysis","Image Generation","Image Understanding","Account Sessions","Privacy Consent","Data Export Request","Organization Basics","Admin Health"]
   });
@@ -387,7 +393,7 @@ async function handle(req,env) {
     return response({success:true,organizations:rows.results.map(x=>({id:x.id,name:x.name,role:x.role,usageReportingConfigured:false}))});
   }
   if(path==="/v1/admin/health"&&method==="GET") {
-    return response({success:true,app:"Bangladesh AI",version:"11.1",database:Boolean(env.DB),workersAI:Boolean(env.AI),ocrConfigured:Boolean(env.OCR_API_URL&&env.OCR_API_KEY),imageEditConfigured:Boolean(env.IMAGE_EDIT_API_URL&&env.IMAGE_EDIT_API_KEY),videoConfigured:Boolean(env.VIDEO_API_URL&&env.VIDEO_API_KEY),voiceConfigured:Boolean(env.VOICE_API_URL&&env.VOICE_API_KEY),paymentConfigured:Boolean(env.PAYMENT_API_URL&&env.PAYMENT_API_KEY),paidFeaturesEnabled:paidEnabled(env)});
+    return response({success:true,app:"Bangladesh AI",version:"11.2",database:Boolean(env.DB),workersAI:Boolean(env.AI),ocrConfigured:Boolean(env.OCR_API_URL&&env.OCR_API_KEY),imageEditConfigured:Boolean(env.IMAGE_EDIT_API_URL&&env.IMAGE_EDIT_API_KEY),videoConfigured:Boolean(env.VIDEO_API_URL&&env.VIDEO_API_KEY),voiceConfigured:Boolean(env.VOICE_API_URL&&env.VOICE_API_KEY),paymentConfigured:Boolean(env.PAYMENT_API_URL&&env.PAYMENT_API_KEY),paidFeaturesEnabled:paidEnabled(env)});
   }
   if(path==="/v1/admin/dashboard"&&method==="GET") {
     const user=await getUser(req,env); if(!(await isAdmin(user,env))) return response({error:"Admin permission required"},403);
@@ -597,7 +603,7 @@ async function handle(req,env) {
   }
   if(path==="/v1/code/review") {
     await requireAI(env);
-    const answer=await askAI(env,"কোড:\n"+String(body.code||"").slice(0,20000)+"\nসমস্যা:\n"+String(body.prompt||"কোড পরীক্ষা করো"),"Bug, নিরাপত্তা সমস্যা ও সংশোধিত কোড ব্যাখ্যা করো। প্রয়োজন হলে সম্পূর্ণ সংশোধিত কোড দাও।");
+    const answer=await askAI(env,"কোড:\n"+String(body.code||"").slice(0,20000)+"\nসমস্যা:\n"+String(body.prompt||"কোড পরীক্ষা করো"),"প্রথমে সংক্ষেপে সমস্যা চিহ্নিত করো। তারপর প্রয়োজন হলে সম্পূর্ণ সংশোধিত কোড একটিমাত্র সম্পূর্ণ code block-এ দাও; মাঝপথে কেটো না, placeholder বা অসম্পূর্ণ অংশ রেখো না। কোড না চাইলে শুধু ব্যাখ্যা দাও।");
     return response({success:true,answer});
   }
   if(path==="/v1/agents/run") {
@@ -605,7 +611,7 @@ async function handle(req,env) {
     if(body.requireConfirmation!==true) return response({error:"Confirmation প্রয়োজন"},400);
     const task=String(body.task||"").trim();
     if(!task) return response({error:"কাজের বিবরণ দিন"},400);
-    const answer=await askAI(env,"ব্যবহারকারীর কাজ:\n"+task+"\nআগের কথোপকথন:\n"+JSON.stringify(body.history||[]).slice(0,8000),"কাজটি সম্পন্ন করার ধাপে ধাপে পরিকল্পনা দাও। বাইরের কোনো কাজ execute করবে না। কাজ সম্পন্ন হয়েছে বলে দাবি করবে না। কোনো নাম, পরিবার, লক্ষ্য বা ব্যক্তিগত তথ্য অনুমান করবে না।");
+    const answer=await askAI(env,"শুধু এই নতুন কাজটি বিবেচনা করো; আগের কোনো কাজ বা কথোপকথন ব্যবহার করবে না.\nব্যবহারকারীর কাজ:\n"+task,"কাজটি সম্পন্ন করার ধাপে ধাপে পরিকল্পনা দাও। বাইরের কোনো কাজ execute করবে না। কাজ সম্পন্ন হয়েছে বলে দাবি করবে না। কোনো নাম, পরিবার, লক্ষ্য বা ব্যক্তিগত তথ্য অনুমান করবে না।");
     return response({success:true,answer,actionsExecuted:false});
   }
   if(path==="/v1/documents") {
