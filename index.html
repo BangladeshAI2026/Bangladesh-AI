@@ -29,15 +29,16 @@ header p{font-size:11px;color:var(--muted);margin:4px 0 0}
 .sources strong{display:block;margin-bottom:7px;color:#86efac}
 .source{display:block;padding:8px;margin:6px 0;background:#203a30;border-radius:8px;text-decoration:none}
 .source small{display:block;color:#b7d9c8;margin-top:4px}
-.controls{padding:9px;background:var(--panel);border-top:1px solid var(--line);position:relative;flex:0 0 auto;min-height:0;max-height:65vh;overflow-y:auto;padding-bottom:max(9px,env(safe-area-inset-bottom))}
-.composer{display:flex;gap:7px;background:#21342e;border-radius:24px;padding:7px;align-items:center;min-width:0}
+.controls{padding:9px;background:var(--panel);border-top:1px solid var(--line);position:relative;z-index:20;flex:0 0 auto;min-height:0;max-height:65vh;overflow-y:auto;padding-bottom:max(9px,env(safe-area-inset-bottom));pointer-events:auto}
+.composer{display:flex;gap:7px;background:#21342e;border-radius:24px;padding:7px;align-items:center;min-width:0;position:relative;z-index:21;pointer-events:auto}
 textarea{flex:1;min-width:0;resize:none;background:transparent;color:white;border:0;outline:0;font-size:16px;min-height:42px;max-height:140px;padding:10px}
-#question{display:block;flex:1 1 0;width:100%;min-width:0;min-height:46px;color:#fff;background:#182923;border:1px solid #52766a;border-radius:12px;padding:11px;font-size:16px;line-height:22px;caret-color:#fff;-webkit-text-fill-color:#fff}
+#question{display:block;flex:1 1 0;width:100%;min-width:0;min-height:46px;color:#fff;background:#182923;border:1px solid #52766a;border-radius:12px;padding:11px;font-size:16px;line-height:22px;caret-color:#fff;-webkit-text-fill-color:#fff;pointer-events:auto!important;user-select:text;-webkit-user-select:text;touch-action:manipulation}
 #question::placeholder{color:#b7d9c8;opacity:1}
-button{cursor:pointer;border:0}
+button{cursor:pointer;border:0;touch-action:manipulation}
 button:disabled{opacity:.5;cursor:not-allowed}
-.round{width:42px;height:42px;flex:0 0 42px;border-radius:50%;color:white;background:#315044;font-size:20px;touch-action:manipulation}
+.round{width:42px;height:42px;flex:0 0 42px;border-radius:50%;color:white;background:#315044;font-size:20px;touch-action:manipulation;pointer-events:auto}
 .send{background:var(--green)}
+#send{pointer-events:auto!important;position:relative;z-index:22}
 #menu{
  display:none;
  position:fixed!important;
@@ -171,7 +172,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 
 <div class="composer">
 <button class="round" onclick="toggleMenu()" aria-label="মেনু খুলুন">＋</button>
-<textarea id="question" rows="1" placeholder="যেকোনো প্রশ্ন লিখুন..."></textarea>
+<textarea id="question" rows="1" placeholder="যেকোনো প্রশ্ন লিখুন..." autocomplete="off"></textarea>
 <button class="round" onclick="startVoice()">🎤</button>
 <button class="round send" id="send" onclick="sendMessage()">↑</button>
 </div>
@@ -186,6 +187,7 @@ const chat=document.getElementById("chat");
 const input=document.getElementById("question");
 const statusEl=document.getElementById("status");
 const menu=document.getElementById("menu");
+const sendButton=document.getElementById("send");
 
 const HISTORY_KEY="bangladeshAIHistory";
 const MEMORY_KEY="bangladeshAIPersonalMemory";
@@ -567,15 +569,17 @@ async function sendMessage(){
  const q=input.value.trim();
  if(!q&&!selectedImage&&!selectedVideo&&!documentText){
   setStatus("প্রশ্ন লিখুন অথবা ফাইল নির্বাচন করুন");
+  input.focus();
   return;
  }
  if((mode==="research"||mode==="jobs")&&!q){
   setStatus("সার্চের প্রশ্ন লিখুন");
+  input.focus();
   return;
  }
 
  busy=true;
- document.getElementById("send").disabled=true;
+ sendButton.disabled=true;
  closeMenu();
 
  const currentMode=mode;
@@ -689,7 +693,9 @@ async function sendMessage(){
   resetAttachments();
   setMode("normal");
   busy=false;
-  document.getElementById("send").disabled=false;
+  sendButton.disabled=false;
+  input.disabled=false;
+  input.readOnly=false;
   chat.scrollTop=chat.scrollHeight;
  }
 }
@@ -1091,18 +1097,62 @@ async function loadAuditLogs(){
  }catch(e){setStatus("Audit log API/DB এখনো প্রস্তুত নয়: "+e.message)}
 }
 
+/* CHAT HISTORY RESTORE */
 loadHistory();
 
-if(window.visualViewport){
- function fitChatViewport(){
-  const viewport=window.visualViewport;
-  document.body.style.height=viewport.height+"px";
-  if(document.activeElement===input)chat.scrollTop=chat.scrollHeight;
- }
- window.visualViewport.addEventListener("resize",fitChatViewport);
- window.visualViewport.addEventListener("scroll",fitChatViewport);
- fitChatViewport();
+/* MOBILE INPUT + SEND REPAIR
+   আগের visualViewport handler body height বদলে দিচ্ছিল।
+   এখন body height আর keyboard viewport দিয়ে পরিবর্তন করা হবে না।
+*/
+function restoreComposer(){
+ busy=false;
+ input.disabled=false;
+ input.readOnly=false;
+ input.style.pointerEvents="auto";
+ input.style.touchAction="manipulation";
+ sendButton.disabled=false;
+ sendButton.style.pointerEvents="auto";
+ document.querySelector(".controls").style.pointerEvents="auto";
+ document.querySelector(".composer").style.pointerEvents="auto";
 }
+
+window.addEventListener("pageshow",function(){
+ restoreComposer();
+});
+
+window.addEventListener("focus",function(){
+ restoreComposer();
+});
+
+document.addEventListener("visibilitychange",function(){
+ if(!document.hidden)restoreComposer();
+});
+
+/* Keyboard খুললে শুধু chat-এর scroll ঠিক হবে; body height বদলাবে না। */
+if(window.visualViewport){
+ window.visualViewport.addEventListener("resize",function(){
+  if(document.activeElement===input){
+   setTimeout(function(){
+    chat.scrollTop=chat.scrollHeight;
+   },100);
+  }
+ });
+}
+
+/* Send বাটনে চাপলে input-এর লেখা পাঠানো হবে। */
+input.addEventListener("focus",function(){
+ input.disabled=false;
+ input.readOnly=false;
+});
+
+sendButton.addEventListener("touchend",function(e){
+ if(!busy){
+  e.preventDefault();
+  sendMessage();
+ }
+},{passive:false});
+
+restoreComposer();
 </script>
 </body>
 </html>
