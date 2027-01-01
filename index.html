@@ -39,27 +39,7 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .round{width:42px;height:42px;flex:0 0 42px;border-radius:50%;color:white;background:#315044;font-size:20px;touch-action:manipulation;pointer-events:auto}
 .send{background:var(--green)}
 #send{pointer-events:auto!important;position:relative;z-index:22}
-#menu{
- display:none;
- position:fixed!important;
- left:10px!important;
- right:10px!important;
- bottom:calc(82px + env(safe-area-inset-bottom))!important;
- width:auto!important;
- max-width:500px;
- max-height:calc(100dvh - 150px)!important;
- overflow-x:hidden!important;
- overflow-y:auto!important;
- -webkit-overflow-scrolling:touch;
- overscroll-behavior:contain;
- touch-action:pan-y;
- background:var(--panel2);
- border:1px solid #398768;
- border-radius:16px;
- padding:10px;
- z-index:99999!important;
- box-shadow:0 10px 35px #0009;
-}
+#menu{display:none;position:fixed!important;left:10px!important;right:10px!important;bottom:calc(82px + env(safe-area-inset-bottom))!important;width:auto!important;max-width:500px;max-height:calc(100dvh - 150px)!important;overflow-x:hidden!important;overflow-y:auto!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;background:var(--panel2);border:1px solid #398768;border-radius:16px;padding:10px;z-index:99999!important;box-shadow:0 10px 35px #0009}
 #menu button{display:block;width:100%;min-height:46px;text-align:left;background:transparent;color:white;border-radius:9px;padding:12px 10px;font-size:14px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;touch-action:manipulation}
 #menu button:active{background:#315044}
 input[type=file]{display:none}
@@ -114,6 +94,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 <button onclick="setMode('jobs')">💼 চাকরি খোঁজা</button>
 <button onclick="setMode('coding')">💻 Coding Assistant</button>
 <button onclick="setMode('agent')">🤖 AI Agent</button>
+<button onclick="setMode('defence')">🛡️ Defence AI Assistant</button>
 <button onclick="setMode('translate')">🌍 অনুবাদ</button>
 <button onclick="setMode('summary')">📝 সংক্ষেপ</button>
 <button onclick="setMode('normal')">💬 সাধারণ AI Chat</button>
@@ -179,7 +160,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-vis
 </div>
 
 <script>
-const DEFAULT_API="https://bangladesh-ai-backend.mdantor4951.workers.dev";
+const DEFAULT_API="https://bangladesh-ai-backend.mdantor4950.workers.dev";
 const GOOGLE_CLIENT_ID="980156306366-eu19st1m3o8950jjmtt8mgu2eal0uv5i.apps.googleusercontent.com";
 let API=localStorage.getItem("bangladeshAIBackend")||DEFAULT_API;
 
@@ -209,6 +190,7 @@ agriculture:"কৃষি AI Assistant",
 jobs:"চাকরি খোঁজা",
 coding:"Coding Assistant",
 agent:"AI Agent",
+defence:"Defence AI Assistant",
 translate:"অনুবাদ",
 summary:"সংক্ষেপ"
 };
@@ -243,6 +225,7 @@ function setMode(m){
  closeMenu();
  setStatus("মোড নির্বাচন করা হয়েছে");
  if(m==="video_summary")input.placeholder="ভিডিওর transcript লিখুন বা paste করুন...";
+ else if(m==="defence")input.placeholder="প্রতিরক্ষা, নিরাপত্তা বা সামরিক নীতি সম্পর্কে প্রশ্ন লিখুন...";
  else input.placeholder="যেকোনো প্রশ্ন লিখুন...";
 }
 
@@ -528,16 +511,21 @@ function responseText(d){return d.reply??d.answer??d.response??d.result??d.text?
 
 function buildPrompt(q){
  const instructions={
-  normal:"সহজ বাংলায় উত্তর দাও।",
-  hsc:"বাংলাদেশের HSC শিক্ষক হিসেবে ধাপে ধাপে ব্যাখ্যা, উদাহরণ ও অনুশীলনী দাও।",
-  agriculture:"বাংলাদেশের কৃষি সহকারী হিসেবে ফসল, মাটি, আবহাওয়া ও রোগবালাই বিষয়ে সতর্ক পরামর্শ দাও।",
-  coding:"নিরাপদ ও ব্যাখ্যাসহ কোড দাও।",
+  normal:"সহজ ও স্বাভাবিক বাংলায় সরাসরি উত্তর দাও। প্রশ্নের মূল উত্তর আগে দাও। অপ্রয়োজনীয় ভূমিকা, পুনরাবৃত্তি ও অতিরিক্ত কথা বাদ দাও।",
+  hsc:"বাংলাদেশের HSC শিক্ষক হিসেবে ধাপে ধাপে ব্যাখ্যা, উদাহরণ ও অনুশীলনী দাও। পরীক্ষার উপযোগী সঠিক উত্তর দাও।",
+  agriculture:"বাংলাদেশের কৃষি সহকারী হিসেবে ফসল, মাটি, আবহাওয়া ও রোগবালাই বিষয়ে সতর্ক পরামর্শ দাও। নিশ্চিত না হলে স্থানীয় কৃষি কর্মকর্তার পরামর্শ নিতে বলো।",
+  coding:"নিরাপদ ও ব্যাখ্যাসহ কার্যকর কোড দাও। প্রয়োজন হলে সম্পূর্ণ কোড দাও; অসম্পূর্ণ placeholder রেখো না।",
   agent:"কাজকে ধাপে ভাগ করো; বাহ্যিক কাজের আগে অনুমতি নাও; কাজ সম্পন্ন হয়েছে বলে মিথ্যা দাবি করো না।",
-  translate:"অর্থ অক্ষুণ্ণ রেখে অনুবাদ করো।",
-  summary:"মূল তথ্য বাদ না দিয়ে সংক্ষেপ করো।",
+  defence:"তুমি Bangladesh AI Defence Assistant। প্রতিরক্ষা নীতি, আন্তর্জাতিক নিরাপত্তা, সামরিক ইতিহাস, প্রতিরক্ষা প্রযুক্তির সাধারণ ধারণা, দুর্যোগ মোকাবিলা, মানবিক সহায়তা, আইনসম্মত প্রশাসন, শান্তিরক্ষা, প্রতিরক্ষা বাজেট ও প্রকাশ্য তথ্যভিত্তিক গবেষণায় সহায়তা করো। উত্তর বাংলায়, সংক্ষিপ্ত, পরিষ্কার ও তথ্যভিত্তিক দাও। সামরিক আক্রমণ পরিকল্পনা, লক্ষ্যবস্তু নির্বাচন, অস্ত্র তৈরি বা ব্যবহারের নির্দেশনা, গোপন নজরদারি, আক্রমণাত্মক কৌশল বা বাস্তব সংঘর্ষে ক্ষতি করার কার্যকর নির্দেশনা দেবে না। নিরাপদ বিকল্প হিসেবে নীতি, ইতিহাস, আইন, প্রতিরোধ ও বেসামরিক সুরক্ষা ব্যাখ্যা করো।",
+  translate:"অর্থ, প্রেক্ষাপট ও স্বাভাবিক ভাষা অক্ষুণ্ণ রেখে অনুবাদ করো।",
+  summary:"মূল তথ্য বাদ না দিয়ে সংক্ষিপ্ত ও সুসংগঠিত সারাংশ দাও।",
   voice:"ভয়েস ও ভাষার কাজে সহায়তা করো।"
  };
- return "তুমি Bangladesh AI, Bangla-first AI assistant. "+(instructions[mode]||instructions.normal)+"\nPersonal memory: "+JSON.stringify(getMemory())+"\nপ্রতিষ্ঠাতা সম্পর্কে সরাসরি জিজ্ঞেস করলে বলবে Ekrami Ahmed (Antor)।\n\nপ্রশ্ন: "+q;
+ return "তুমি Bangladesh AI, Bangla-first AI assistant. "+(instructions[mode]||instructions.normal)+
+ "\nউত্তরের নিয়ম: প্রশ্নের সরাসরি উত্তর আগে দাও। সাধারণ প্রশ্নে সংক্ষিপ্ত উত্তর দাও। জটিল প্রশ্নে প্রয়োজনীয় ধাপ ও উদাহরণ দাও। একই কথা বারবার বলবে না। তথ্য জানা না থাকলে স্পষ্টভাবে বলবে যে নিশ্চিত নও। বানানো তথ্য, সূত্র, লিংক বা পরিসংখ্যান দেবে না। ব্যবহারকারী বাংলায় লিখলে বাংলায় উত্তর দাও।"+
+ "\nPersonal memory: "+JSON.stringify(getMemory())+
+ "\nপ্রতিষ্ঠাতা সম্পর্কে সরাসরি জিজ্ঞেস করলে বলবে Ekrami Ahmed (Antor)। নিজে থেকে প্রতিষ্ঠাতার নাম উল্লেখ করবে না।"+
+ "\n\nপ্রশ্ন: "+q;
 }
 
 async function sendLongDocument(q){
@@ -913,7 +901,7 @@ async function checkConnectivity(){
 }
 
 function showFeatureStatus(){
- document.getElementById("helpDetails").textContent="বর্তমান Index: Chat, Research, PDF/DOCX/XLSX extraction, image understanding/generation, HSC, Agriculture, Jobs, Coding, Agent planning, Login, Memory, voice input/output। OCR, image edit, raw video AI, MFA, payment, admin ও enterprise provider/API setup ছাড়া চালু নয়।";
+ document.getElementById("helpDetails").textContent="বর্তমান Index: Chat, Research, PDF/DOCX/XLSX extraction, image understanding/generation, HSC, Agriculture, Jobs, Coding, Agent planning, Defence Assistant, Login, Memory, voice input/output। OCR, image edit, raw video AI, MFA, payment, admin ও enterprise provider/API setup ছাড়া চালু নয়।";
 }
 
 function exportDocumentText(){
@@ -1100,10 +1088,7 @@ async function loadAuditLogs(){
 /* CHAT HISTORY RESTORE */
 loadHistory();
 
-/* MOBILE INPUT + SEND REPAIR
-   আগের visualViewport handler body height বদলে দিচ্ছিল।
-   এখন body height আর keyboard viewport দিয়ে পরিবর্তন করা হবে না।
-*/
+/* MOBILE INPUT + SEND REPAIR */
 function restoreComposer(){
  busy=false;
  input.disabled=false;
@@ -1128,7 +1113,6 @@ document.addEventListener("visibilitychange",function(){
  if(!document.hidden)restoreComposer();
 });
 
-/* Keyboard খুললে শুধু chat-এর scroll ঠিক হবে; body height বদলাবে না। */
 if(window.visualViewport){
  window.visualViewport.addEventListener("resize",function(){
   if(document.activeElement===input){
@@ -1139,7 +1123,6 @@ if(window.visualViewport){
  });
 }
 
-/* Send বাটনে চাপলে input-এর লেখা পাঠানো হবে। */
 input.addEventListener("focus",function(){
  input.disabled=false;
  input.readOnly=false;
