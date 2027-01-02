@@ -822,8 +822,8 @@ export default {
     try { return await handle(req,env); }
     catch(e) {
       console.error("WORKER_ERROR",e?.name,e?.message,e?.stack);
-      const status=error?.status||500;
-      const safeError=[400,413,429].includes(status)?String(error?.message||"Request গ্রহণ করা যায়নি"):"Server error হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।";
+      const status=e?.status||500;
+      const safeError=[400,413,429].includes(status)?String(e?.message||"Request গ্রহণ করা যায়নি"):"Server error হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।";
       return response({success:false,error:safeError,requestId:crypto.randomUUID()},status);
     }
   }
